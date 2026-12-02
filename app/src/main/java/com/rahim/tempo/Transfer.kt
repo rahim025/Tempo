@@ -1,0 +1,245 @@
+package com.rahim.tempo
+
+import android.Manifest
+import android.content.ContentValues
+import android.content.Context
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.os.ParcelFileDescriptor
+import android.provider.MediaStore
+import android.webkit.MimeTypeMap
+import com.google.android.gms.nearby.Nearby
+import com.google.android.gms.nearby.connection.*
+import java.io.File
+import java.io.IOException
+
+class Active(val name: String, val total: Long, val sent: Boolean, val peer: String) {
+    var done = 0L
+    var speed = 0.0          // octets/s, lissé
+    var end = 0L
+    private val t0 = System.currentTimeMillis()
+    private var lastT = t0
+    private var lastDone = 0L
+    val avg get() = if (end > t0) total * 1000.0 / (end - t0) else 0.0
+    fun update(d: Long) {
+        val now = System.currentTimeMillis()
+        if (now - lastT >= 500) {
+            val inst = (d - lastDone) * 1000.0 / (now - lastT)
+            speed = if (speed == 0.0) inst else speed * 0.6 + inst * 0.4
+            lastT = now; lastDone = d
+        }
+        done = d
+    }
+    var ok = false
+    var failed = false
+    val pct get() = if (total > 0) (done * 100 / total).toInt().coerceIn(0, 100) else 0
+}
+
+object Transfer {
+    private const val SERVICE = "com.rahim.tempo"
+    private val strategy get() = if (Store.fastMode) Strategy.P2P_POINT_TO_POINT else Strategy.P2P_CLUSTER
+    private lateinit var app: Context
+    private lateinit var client: ConnectionsClient
+    private val main = Handler(Looper.getMainLooper())
+
+    val connected = LinkedHashMap<String, String>()
+    val found = LinkedHashMap<String, String>()
+    val active = LinkedHashMap<Long, Active>()
+    val queue = ArrayList<Item>()
+    private val pendingNames = HashMap<String, String>()
+    private val incoming = HashMap<Long, Payload>()
+    private val finished = HashSet<Long>()
+    private val pendingAuth = ArrayList<Pair<String, ConnectionInfo>>()
+
+    /** 0 inactif, 1 visible (je reçois), 2 recherche (j'envoie) */
+    var mode = 0
+    var onChange: (() -> Unit)? = null
+    var onMessage: ((String) -> Unit)? = null
+    var onAuth: ((String, ConnectionInfo) -> Unit)? = null
+
+    fun init(c: Context) {
+        if (::client.isInitialized) return
+        app = c.applicationContext
+        client = Nearby.getConnectionsClient(app)
+    }
+
+    fun perms(): Array<String> = when {
+        Build.VERSION.SDK_INT >= 33 -> arrayOf(
+            Manifest.permission.BLUETOOTH_ADVERTISE, Manifest.permission.BLUETOOTH_CONNECT,
+            Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.NEARBY_WIFI_DEVICES)
+        Build.VERSION.SDK_INT >= 31 -> arrayOf(
+            Manifest.permission.BLUETOOTH_ADVERTISE, Manifest.permission.BLUETOOTH_CONNECT,
+            Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.ACCESS_FINE_LOCATION)
+        else -> arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+    }
+
+    private fun changed() = onChange?.invoke()
+    private fun say(s: String) = onMessage?.invoke(s)
+
+    fun receive() {
+        client.stopDiscovery(); found.clear()
+        val o = AdvertisingOptions.Builder().setStrategy(strategy).build()
+        client.startAdvertising(Store.deviceName, SERVICE, connectionCb, o)
+            .addOnSuccessListener { mode = 1; changed() }
+            .addOnFailureListener {
+                if (it.message?.contains("ALREADY_ADVERTISING") == true) { mode = 1 } else { mode = 0; say("Erreur : ${it.message}") }
+                changed()
+            }
+    }
+
+    fun search() {
+        client.stopAdvertising(); found.clear()
+        val o = DiscoveryOptions.Builder().setStrategy(strategy).build()
+        client.startDiscovery(SERVICE, discoveryCb, o)
+            .addOnSuccessListener { mode = 2; changed() }
+            .addOnFailureListener {
+                if (it.message?.contains("ALREADY_DISCOVERING") == true) { mode = 2 } else { mode = 0; say("Erreur : ${it.message}") }
+                changed()
+            }
+    }
+
+    fun connect(id: String) {
+        client.requestConnection(Store.deviceName, id, connectionCb)
+            .addOnFailureListener { say("Connexion impossible : ${it.message}") }
+    }
+
+    fun accept(id: String) { client.acceptConnection(id, payloadCb) }
+    fun reject(id: String) { client.rejectConnection(id) }
+
+    fun drainAuth() {
+        val l = pendingAuth.toList(); pendingAuth.clear()
+        l.forEach { (id, info) -> onAuth?.invoke(id, info) }
+    }
+
+    fun stopAll() {
+        client.stopAllEndpoints(); client.stopAdvertising(); client.stopDiscovery()
+        connected.clear(); found.clear(); queue.clear(); incoming.clear(); finished.clear(); mode = 0
+        changed()
+    }
+
+    fun clearDone() { active.entries.removeAll { it.value.ok || it.value.failed }; changed() }
+
+    fun send(items: List<Item>) {
+        if (connected.isEmpty()) { queue.addAll(items); changed() } else items.forEach { sendItem(it) }
+    }
+
+    private fun sendItem(item: Item) {
+        try {
+            val pfd = if (item.pkg != null)
+                ParcelFileDescriptor.open(File(item.uri.path!!), ParcelFileDescriptor.MODE_READ_ONLY)
+            else app.contentResolver.openFileDescriptor(item.uri, "r") ?: throw IOException("Lecture impossible")
+            val payload = Payload.fromFile(pfd)
+            val ids = connected.keys.toList()
+            client.sendPayload(ids, Payload.fromBytes("${payload.id}:${item.size}:${item.name}".toByteArray(Charsets.UTF_8)))
+            client.sendPayload(ids, payload)
+            active[payload.id] = Active(item.name, item.size, true, connected.values.joinToString(", ")).also { it.done = 0 }
+            sentUris[payload.id] = item.uri.toString()
+            changed()
+        } catch (e: Exception) { say("Erreur d'envoi : ${e.message}") }
+    }
+
+    private val sentUris = HashMap<Long, String>()
+
+    private val discoveryCb = object : EndpointDiscoveryCallback() {
+        override fun onEndpointFound(id: String, info: DiscoveredEndpointInfo) { found[id] = info.endpointName; changed() }
+        override fun onEndpointLost(id: String) { found.remove(id); changed() }
+    }
+
+    private val connectionCb = object : ConnectionLifecycleCallback() {
+        override fun onConnectionInitiated(id: String, info: ConnectionInfo) {
+            pendingNames[id] = info.endpointName
+            if (onAuth != null) onAuth?.invoke(id, info) else pendingAuth.add(id to info)
+        }
+
+        override fun onConnectionResult(id: String, result: ConnectionResolution) {
+            if (result.status.isSuccess) {
+                connected[id] = pendingNames[id] ?: id
+                found.remove(id)
+                if (mode == 2) client.stopDiscovery()
+                say("Connecté à ${connected[id]}")
+                val q = queue.toList(); queue.clear()
+                q.forEach { sendItem(it) }
+            } else say("Connexion refusée ou échouée")
+            changed()
+        }
+
+        override fun onDisconnected(id: String) {
+            say("Déconnecté de ${connected[id] ?: id}")
+            connected.remove(id); changed()
+        }
+    }
+
+    private val payloadCb = object : PayloadCallback() {
+        override fun onPayloadReceived(id: String, payload: Payload) {
+            when (payload.type) {
+                Payload.Type.BYTES -> {
+                    val p = String(payload.asBytes() ?: return, Charsets.UTF_8).split(":", limit = 3)
+                    if (p.size < 3) return
+                    val pid = p[0].toLongOrNull() ?: return
+                    active[pid] = Active(p[2], p[1].toLongOrNull() ?: 0L, false, connected[id] ?: id)
+                    changed(); trySave(pid)
+                }
+                Payload.Type.FILE -> { incoming[payload.id] = payload; trySave(payload.id) }
+                else -> {}
+            }
+        }
+
+        override fun onPayloadTransferUpdate(id: String, u: PayloadTransferUpdate) {
+            val a = active[u.payloadId]
+            when (u.status) {
+                PayloadTransferUpdate.Status.IN_PROGRESS -> a?.update(u.bytesTransferred)
+                PayloadTransferUpdate.Status.SUCCESS -> {
+                    if (a != null) {
+                        a.done = a.total; a.end = System.currentTimeMillis()
+                        if (a.sent) {
+                            if (!a.ok) Store.add(Entry(a.name, a.total, true, System.currentTimeMillis(), sentUris[u.payloadId] ?: "", a.peer))
+                            a.ok = true
+                        } else { finished.add(u.payloadId); trySave(u.payloadId) }
+                    } else finished.add(u.payloadId)
+                }
+                PayloadTransferUpdate.Status.FAILURE, PayloadTransferUpdate.Status.CANCELED -> a?.failed = true
+                else -> {}
+            }
+            changed()
+        }
+    }
+
+    private fun trySave(pid: Long) {
+        val payload = incoming[pid] ?: return
+        val a = active[pid] ?: return
+        if (!finished.contains(pid)) return
+        incoming.remove(pid); finished.remove(pid)
+        Thread {
+            try {
+                val src = payload.asFile()?.asUri() ?: throw IOException("Fichier introuvable")
+                val dest = saveToDownloads(src, a.name)
+                try {
+                    if (src.scheme == "file") File(src.path!!).delete() else app.contentResolver.delete(src, null, null)
+                } catch (e: Exception) { /* tant pis */ }
+                Store.add(Entry(a.name, a.total, false, System.currentTimeMillis(), dest.toString(), a.peer))
+                main.post { a.ok = true; changed() }
+            } catch (e: Exception) {
+                main.post { a.failed = true; say("Erreur d'enregistrement : ${e.message}"); changed() }
+            }
+        }.start()
+    }
+
+    private fun saveToDownloads(src: Uri, name: String): Uri {
+        val ext = name.substringAfterLast('.', "").lowercase()
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
+        val cr = app.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, name)
+            put(MediaStore.Downloads.MIME_TYPE, mime)
+            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Tempo")
+            put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val dest = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IOException("Création impossible")
+        cr.openInputStream(src)?.use { i -> cr.openOutputStream(dest)?.use { o -> i.copyTo(o, 1 shl 20) } }
+        cr.update(dest, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+        return dest
+    }
+}
