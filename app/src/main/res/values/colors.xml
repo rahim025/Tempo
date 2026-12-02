@@ -1,1 +1,4 @@
-
+<resources>
+    <color name="ic_launcher_background">#F8FAFC</color>
+    <color name="tempo_primary">#3730A3</color>
+</resources>
