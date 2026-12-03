@@ -5,6 +5,12 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -106,6 +112,34 @@ object Thumbs {
     private val pool = Executors.newFixedThreadPool(3)
     private val main = Handler(Looper.getMainLooper())
 
+    private fun toBitmap(d: Drawable, px: Int): Bitmap {
+        val b = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
+        val cv = Canvas(b)
+        d.setBounds(0, 0, px, px); d.draw(cv)
+        return b
+    }
+
+    /** Pastille colorée avec l'extension du fichier (PDF, ZIP…) pour les fichiers sans miniature. */
+    fun badge(name: String): Bitmap {
+        val ext = name.substringAfterLast('.', "").uppercase().take(4).ifEmpty { "FILE" }
+        val color = when (ext.lowercase()) {
+            "pdf" -> 0xFFEF4444; "doc", "docx", "odt", "rtf" -> 0xFF3B82F6
+            "xls", "xlsx", "csv", "ods" -> 0xFF22C55E; "ppt", "pptx", "odp" -> 0xFFF97316
+            "zip", "rar", "7z", "tar", "gz", "iso" -> 0xFFF59E0B; "apk" -> 0xFF10B981
+            "txt", "epub", "mobi", "chm", "umd", "ebk" -> 0xFF8B5CF6
+            else -> 0xFF64748B
+        }.toInt()
+        val px = 160
+        val b = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
+        val cv = Canvas(b)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.color = color; cv.drawRoundRect(RectF(0f, 0f, px.toFloat(), px.toFloat()), 40f, 40f, p)
+        p.color = Color.WHITE; p.typeface = Typeface.DEFAULT_BOLD
+        p.textSize = if (ext.length > 3) 38f else 46f; p.textAlign = Paint.Align.CENTER
+        cv.drawText(ext, px / 2f, px / 2f + p.textSize / 3f, p)
+        return b
+    }
+
     fun load(c: Context, item: Item, iv: ImageView) {
         val key = item.uri.toString()
         iv.tag = key
@@ -113,14 +147,16 @@ object Thumbs {
         cache.get(key)?.let { iv.setImageBitmap(it); return }
         pool.execute {
             try {
-                if (item.kind == 3) {
-                    val d = c.packageManager.getApplicationIcon(item.pkg!!)
-                    main.post { if (iv.tag == key) iv.setImageDrawable(d) }
-                } else {
-                    val b = c.contentResolver.loadThumbnail(item.uri, Size(240, 240), null)
-                    cache.put(key, b)
-                    main.post { if (iv.tag == key) iv.setImageBitmap(b) }
+                val b: Bitmap = when {
+                    item.kind == 3 -> toBitmap(c.packageManager.getApplicationIcon(item.pkg!!), 160)
+                    item.kind == 4 && item.name.substringAfterLast('.', "").lowercase() !in
+                        setOf("jpg", "jpeg", "png", "gif", "webp", "mp4", "mkv", "3gp", "webm") -> badge(item.name)
+                    else -> try {
+                        c.contentResolver.loadThumbnail(item.uri, Size(240, 240), null)
+                    } catch (e: Exception) { badge(item.name) }
                 }
+                cache.put(key, b)
+                main.post { if (iv.tag == key) iv.setImageBitmap(b) }
             } catch (e: Exception) { /* pas de miniature */ }
         }
     }

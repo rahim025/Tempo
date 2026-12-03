@@ -2,8 +2,18 @@ package com.rahim.tempo
 
 import android.Manifest
 import android.content.Intent
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.os.StatFs
+import android.provider.Settings
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.view.animation.DecelerateInterpolator
+import android.view.inputmethod.EditorInfo
+import androidx.activity.OnBackPressedCallback
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.view.Gravity
@@ -27,12 +37,13 @@ import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
-    companion object { var lastTab = 0; var fkind = 0; var histSent = false }
+    companion object { var lastTab = 0; var fkind = 0; var fcat = -1; var histSent = false }
 
     private lateinit var content: FrameLayout
     private lateinit var selBar: LinearLayout
     private lateinit var selText: TextView
-    private lateinit var navs: List<TextView>
+    private lateinit var navBar: NavBar
+    private var waitingAllFiles = false
     private var refresh: (() -> Unit)? = null
     private var pending: (() -> Unit)? = null
 
@@ -42,6 +53,7 @@ class MainActivity : AppCompatActivity() {
     }
     private val picker = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         uris.forEach { addUri(it) }
+        fkind = 4; fcat = 5
         show(1)
     }
 
@@ -51,7 +63,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         Transfer.init(this)
         window.statusBarColor = Pal.bg
-        window.navigationBarColor = Pal.card
+        window.navigationBarColor = Pal.bg
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = !Pal.dark; isAppearanceLightNavigationBars = !Pal.dark
         }
@@ -66,14 +78,19 @@ class MainActivity : AppCompatActivity() {
         selBar.addView(selText, LinearLayout.LayoutParams(0, -2, 1f))
         selBar.addView(pill("Envoyer", true) { sendSelection() })
         root.addView(selBar)
-        val nav = LinearLayout(this).apply { setBackgroundColor(Pal.card) }
-        navs = listOf("⇄\nTransfert", "▦\nFichiers", "◷\nHistorique", "⚙\nRéglages").mapIndexed { i, s ->
-            label(s, 12f).apply {
-                gravity = Gravity.CENTER; setPadding(0, dp(10), 0, dp(10))
-                setOnClickListener { show(i) }
-            }.also { nav.addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
+        navBar = NavBar(this, listOf("Transfert", "Fichiers", "Historique", "Réglages")) { show(it) }
+        navBar.jump(lastTab)
+        val navWrap = FrameLayout(this).apply {
+            setPadding(dp(14), dp(6), dp(14), dp(10)); setBackgroundColor(Pal.bg)
         }
-        root.addView(nav)
+        navWrap.addView(navBar, FrameLayout.LayoutParams(-1, dp(68)))
+        root.addView(navWrap)
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (lastTab == 1 && fkind == 4 && fcat >= 0) { fcat = -1; show(1) }
+                else { isEnabled = false; onBackPressedDispatcher.onBackPressed(); isEnabled = true }
+            }
+        })
         setContentView(root)
         show(lastTab)
         if (savedInstanceState == null) Updater.check(this, false)
@@ -85,6 +102,7 @@ class MainActivity : AppCompatActivity() {
         Transfer.onMessage = { toast(it) }
         Transfer.onAuth = { id, info -> askAuth(id, info) }
         Transfer.drainAuth()
+        if (waitingAllFiles && Cats.hasAll()) { waitingAllFiles = false; if (lastTab == 1 && fkind == 4) show(1) }
     }
 
     override fun onPause() {
@@ -126,10 +144,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun show(i: Int) {
+        val changed = lastTab != i
         lastTab = i; refresh = null
         content.removeAllViews()
-        content.addView(when (i) { 0 -> homeScreen(); 1 -> filesScreen(); 2 -> historyScreen(); else -> settingsScreen() })
-        navs.forEachIndexed { k, t -> t.setTextColor(if (k == i) Pal.CY else Pal.mut) }
+        val v = when (i) { 0 -> homeScreen(); 1 -> filesScreen(); 2 -> historyScreen(); else -> settingsScreen() }
+        content.addView(v)
+        if (changed) {
+            v.alpha = 0f; v.translationY = dp(14).toFloat()
+            v.animate().alpha(1f).translationY(0f).setDuration(240).setInterpolator(DecelerateInterpolator()).start()
+        }
+        navBar.setSelected(i)
         updateSelBar()
     }
 
@@ -225,49 +249,243 @@ class MainActivity : AppCompatActivity() {
             else -> emptyArray()
         } else if (k <= 2) arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE) else emptyArray()
 
+    private fun checkCircle(tv: TextView, on: Boolean) {
+        tv.text = if (on) "✓" else ""
+        tv.gravity = Gravity.CENTER; tv.textSize = 13f; tv.setTextColor(android.graphics.Color.WHITE)
+        tv.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            if (on) setColor(Pal.IND) else { setColor(0); setStroke(dp(2), Pal.mut) }
+        }
+    }
+
+    private fun pressable(v: View) {
+        v.setOnTouchListener { view, ev ->
+            when (ev.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> view.animate().scaleX(0.97f).scaleY(0.97f).setDuration(90).start()
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL ->
+                    view.animate().scaleX(1f).scaleY(1f).setDuration(180).start()
+            }
+            false
+        }
+    }
+
+    private fun askAllFiles() {
+        waitingAllFiles = true
+        try {
+            startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
+        } catch (e: Exception) {
+            try { startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) } catch (e2: Exception) { toast("Active l'accès aux fichiers dans les réglages") }
+        }
+    }
+
     private fun filesScreen(): View {
         val col = screen("Fichiers")
         val tabs = LinearLayout(this)
         val names = listOf("Photos", "Vidéos", "Musique", "Apps", "Fichiers")
-        val rvHolder = FrameLayout(this)
-        fun draw() {
-            tabs.removeAllViews()
-            names.forEachIndexed { i, n ->
-                tabs.addView(label(n, 14f, if (i == fkind) android.graphics.Color.WHITE else Pal.mut, true).apply {
-                    setPadding(dp(16), dp(8), dp(16), dp(8))
-                    background = if (i == fkind) round(Pal.IND, dp(20).toFloat()) else null
-                    setOnClickListener { fkind = i; show(1) }
-                })
-            }
+        names.forEachIndexed { i, n ->
+            tabs.addView(label(n, 14f, if (i == fkind) android.graphics.Color.WHITE else Pal.mut, true).apply {
+                setPadding(dp(16), dp(8), dp(16), dp(8))
+                background = if (i == fkind) round(Pal.IND, dp(20).toFloat()) else null
+                setOnClickListener { if (fkind != i) { fkind = i; fcat = -1; show(1) } }
+            })
         }
-        draw()
         col.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(tabs); setPadding(0, dp(12), 0, dp(8)) })
-        col.addView(rvHolder, LinearLayout.LayoutParams(-1, 0, 1f))
         col.setPadding(dp(8), dp(24), dp(8), 0)
         val k = fkind
+
+        if (k == 4) { col.addView(filesHome(), LinearLayout.LayoutParams(-1, 0, 1f)); return col }
+
+        val rv = RecyclerView(this)
+        if (k == 3) {
+            // Apps : grille de 4 colonnes avec les vraies icônes
+            val apps = AppsAdapter(this) { updateSelBar() }
+            val title = label("Mes applications", 14f, Pal.mut, true)
+            val all = TextView(this); checkCircle(all, false)
+            val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), dp(2), dp(12), dp(8)) }
+            head.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+            head.addView(all, LinearLayout.LayoutParams(dp(24), dp(24)))
+            col.addView(head)
+            rv.layoutManager = GridLayoutManager(this, 4); rv.adapter = apps
+            all.setOnClickListener {
+                val allOn = apps.data.isNotEmpty() && apps.data.all { Sel.has(it) }
+                apps.data.forEach { if (Sel.has(it) == allOn) Sel.toggle(it) }
+                apps.notifyDataSetChanged(); checkCircle(all, !allOn && apps.data.isNotEmpty()); updateSelBar()
+            }
+            col.addView(rv, LinearLayout.LayoutParams(-1, 0, 1f))
+            Thread {
+                val l = Media.load(this, 3)
+                runOnUiThread {
+                    if (fkind == 3 && lastTab == 1) {
+                        apps.data = l; apps.notifyDataSetChanged()
+                        title.text = "Mes applications · ${l.size}"
+                        checkCircle(all, l.isNotEmpty() && l.all { Sel.has(it) })
+                    }
+                }
+            }.start()
+            return col
+        }
+
         val grid = k <= 1
         val adapter = FilesAdapter(this, grid) { updateSelBar() }
-        val rv = RecyclerView(this).apply {
-            layoutManager = if (grid) GridLayoutManager(this@MainActivity, 3) else LinearLayoutManager(this@MainActivity)
-            this.adapter = adapter
-        }
-        if (k == 4) {
-            rvHolder.addView(LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                addView(pill("Parcourir les fichiers…", false) { picker.launch("*/*") }, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(12), dp(4), dp(12), dp(8)) })
-                adapter.data = Sel.items.values.filter { it.kind == 4 }
-                addView(rv, LinearLayout.LayoutParams(-1, -1))
-            })
-        } else {
-            rvHolder.addView(rv)
-            withPerms(mediaPerms(k)) {
-                Thread {
-                    val l = Media.load(this, k)
-                    runOnUiThread { if (fkind == k && lastTab == 1) { adapter.data = l; adapter.notifyDataSetChanged() } }
-                }.start()
-            }
+        rv.layoutManager = if (grid) GridLayoutManager(this, 3) else LinearLayoutManager(this)
+        rv.adapter = adapter
+        col.addView(rv, LinearLayout.LayoutParams(-1, 0, 1f))
+        withPerms(mediaPerms(k)) {
+            Thread {
+                val l = Media.load(this, k)
+                runOnUiThread { if (fkind == k && lastTab == 1) { adapter.data = l; adapter.notifyDataSetChanged() } }
+            }.start()
         }
         return col
+    }
+
+    /** Onglet « Fichiers » : recherche, mémoire du téléphone, catégories. */
+    private fun filesHome(): View {
+        if (fcat >= 0) return filesCategory(fcat)
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; isFocusableInTouchMode = true }
+        val search = EditText(this).apply {
+            hint = "Rechercher un fichier"; setHintTextColor(Pal.mut); setTextColor(Pal.ink); textSize = 15f
+            maxLines = 1; inputType = InputType.TYPE_CLASS_TEXT; imeOptions = EditorInfo.IME_ACTION_SEARCH
+            background = round(Pal.card, dp(26).toFloat()); setPadding(dp(20), dp(12), dp(20), dp(12))
+        }
+        root.addView(search, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(12), dp(4), dp(12), dp(10)) })
+        val holder = FrameLayout(this)
+        root.addView(holder, LinearLayout.LayoutParams(-1, 0, 1f))
+        val sv = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(12), dp(24)) }
+        sv.addView(body); holder.addView(sv)
+        val results = RecyclerView(this).apply { layoutManager = LinearLayoutManager(this@MainActivity); visibility = View.GONE }
+        val ra = FilesAdapter(this, false) { updateSelBar() }
+        results.adapter = ra
+        holder.addView(results)
+
+        // Mémoire du téléphone
+        val st = StatFs(Environment.getDataDirectory().path)
+        val total = st.blockCountLong * st.blockSizeLong
+        val used = total - st.availableBytes
+        val frac = (used.toFloat() / total).coerceIn(0.01f, 1f)
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(16), dp(18), dp(18))
+            background = round(Pal.card, dp(20).toFloat())
+        }
+        card.addView(label("Mémoire du téléphone", 16f, bold = true))
+        card.addView(label("${fmt(used)} utilisés sur ${fmt(total)}", 13f, Pal.mut).apply { setPadding(0, dp(2), 0, dp(12)) })
+        val bar = LinearLayout(this).apply { background = round(if (Pal.dark) 0xFF232B4D.toInt() else 0xFFE3E7F6.toInt(), dp(5).toFloat()) }
+        val fill = View(this).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Pal.IND, Pal.CY)).apply { cornerRadius = dp(5).toFloat() }
+        }
+        val rest = View(this)
+        bar.addView(fill, LinearLayout.LayoutParams(0, -1, 0.001f))
+        bar.addView(rest, LinearLayout.LayoutParams(0, -1, 1f))
+        card.addView(bar, LinearLayout.LayoutParams(-1, dp(10)))
+        body.addView(card)
+        android.animation.ValueAnimator.ofFloat(0.001f, frac).apply {
+            duration = 800; interpolator = DecelerateInterpolator()
+            addUpdateListener {
+                val f = it.animatedValue as Float
+                (fill.layoutParams as LinearLayout.LayoutParams).weight = f
+                (rest.layoutParams as LinearLayout.LayoutParams).weight = 1f - f
+                bar.requestLayout()
+            }
+            start()
+        }
+
+        // Accès à tous les fichiers (Android 11+)
+        if (Build.VERSION.SDK_INT >= 30 && !Cats.hasAll()) {
+            val ban = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(14), dp(18), dp(16))
+                background = round(Pal.card, dp(20).toFloat(), dp(1), Pal.IND)
+            }
+            ban.addView(label("Accès aux fichiers désactivé", 15f, bold = true))
+            ban.addView(label("Autorise Tempo à voir tes documents, archives et APK pour les lister ici.", 13f, Pal.mut).apply { setPadding(0, dp(4), 0, dp(12)) })
+            ban.addView(pill("Autoriser", true) { askAllFiles() })
+            body.addView(ban, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+        }
+
+        // Catégories
+        val rows = ArrayList<View>()
+        fun addRow(kind: Int, c1: Int, c2: Int, title: String, sub: String, go: () -> Unit): TextView {
+            val r = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), dp(14), dp(14), dp(14))
+                background = round(Pal.card, dp(20).toFloat()); setOnClickListener { go() }
+            }
+            pressable(r)
+            r.addView(CatIcon(this, kind, c1, c2), LinearLayout.LayoutParams(dp(52), dp(52)))
+            val c = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(8), 0) }
+            val t = label(title, 16f, bold = true)
+            c.addView(t); c.addView(label(sub, 12f, Pal.mut))
+            r.addView(c, LinearLayout.LayoutParams(0, -2, 1f))
+            r.addView(label("›", 22f, Pal.mut))
+            body.addView(r, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+            rows.add(r)
+            return t
+        }
+        val cols = listOf(
+            0xFF3B82F6 to 0xFF60A5FA, 0xFF8B5CF6 to 0xFFA78BFA, 0xFF10B981 to 0xFF34D399,
+            0xFFF59E0B to 0xFFFBBF24, 0xFFEF4444 to 0xFFF87171
+        )
+        val tvs = (0..4).map { i ->
+            addRow(i, cols[i].first.toInt(), cols[i].second.toInt(), Cats.titles[i], Cats.subs[i]) { fcat = i; show(1) }
+        }
+        val selCount = Sel.items.values.count { it.kind == 4 }
+        if (selCount > 0) addRow(6, Pal.IND, Pal.CY, "Sélectionnés ($selCount)", "Fichiers choisis, prêts à envoyer") { fcat = 5; show(1) }
+        addRow(6, 0xFF64748B.toInt(), 0xFF94A3B8.toInt(), "Parcourir…", "Choisir des fichiers à la main") { picker.launch("*/*") }
+
+        fun setCounts() {
+            val d = Cats.data ?: return
+            for (i in 0..4) tvs[i].text = "${Cats.titles[i]} (${d[i].size})"
+        }
+        setCounts()
+        if (Cats.hasAll()) Thread {
+            Cats.scan(this)
+            runOnUiThread { if (lastTab == 1 && fkind == 4 && fcat == -1) setCounts() }
+        }.start()
+
+        // Entrée en cascade
+        (listOf<View>(card) + rows).forEachIndexed { i, v ->
+            v.alpha = 0f; v.translationY = dp(16).toFloat()
+            v.animate().alpha(1f).translationY(0f).setStartDelay(55L * i).setDuration(300)
+                .setInterpolator(DecelerateInterpolator()).start()
+        }
+
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                val q = s?.toString()?.trim().orEmpty()
+                if (q.isEmpty()) { results.visibility = View.GONE; sv.visibility = View.VISIBLE }
+                else {
+                    ra.data = Cats.everything.filter { it.name.contains(q, true) }.take(300)
+                    ra.notifyDataSetChanged()
+                    results.visibility = View.VISIBLE; sv.visibility = View.GONE
+                }
+            }
+        })
+        root.requestFocus()
+        return root
+    }
+
+    private fun filesCategory(cat: Int): View {
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), dp(4), dp(8), dp(8)) }
+        head.addView(label("‹", 30f, Pal.IND, true).apply {
+            setPadding(dp(8), 0, dp(14), dp(4)); setOnClickListener { fcat = -1; show(1) }
+        })
+        head.addView(label(if (cat == 5) "Sélectionnés" else Cats.titles[cat], 18f, bold = true))
+        root.addView(head)
+        val adapter = FilesAdapter(this, false) { updateSelBar() }
+        val rv = RecyclerView(this).apply { layoutManager = LinearLayoutManager(this@MainActivity); this.adapter = adapter }
+        adapter.data = if (cat == 5) Sel.items.values.filter { it.kind == 4 } else (Cats.data?.get(cat) ?: emptyList())
+        root.addView(rv, LinearLayout.LayoutParams(-1, 0, 1f))
+        if (cat < 5 && Cats.data == null && Cats.hasAll()) Thread {
+            Cats.scan(this)
+            runOnUiThread {
+                if (lastTab == 1 && fkind == 4 && fcat == cat) {
+                    adapter.data = Cats.data?.get(cat) ?: emptyList(); adapter.notifyDataSetChanged()
+                }
+            }
+        }.start()
+        return root
     }
 
     // ───────── Historique ─────────
