@@ -39,7 +39,7 @@ object Fx {
 
     private val words = HashMap<String, Bitmap?>()
     /** Lettrage manga (ドン!, ポン, ズザッ…), peint par les auteurs de sakuga-vfx (MIT), avec un contour blanc. */
-    private fun sfxBitmap(c: Context, name: String): Bitmap? = words.getOrPut(name) {
+    fun sfxBitmap(c: Context, name: String): Bitmap? = words.getOrPut(name) {
         val id = c.resources.getIdentifier("sfx_$name", "drawable", c.packageName)
         if (id == 0) null else try { BitmapFactory.decodeResource(c.resources, id) } catch (e: Exception) { null }
     }
@@ -205,6 +205,8 @@ class SakugaProgress(c: Context, private val key: Any, private val target: Int, 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = c.dp(1).toFloat() + 1f }
     private val rect = android.graphics.RectF()
+    private var gogo: Bitmap? = null
+    private val gogoPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
@@ -234,7 +236,7 @@ class SakugaProgress(c: Context, private val key: Any, private val target: Int, 
     override fun onDraw(canvas: Canvas) {
         val w = width.toFloat(); val h = height.toFloat()
         val bar = context.dp(10).toFloat()
-        val top = (h - bar) / 2f
+        val top = h - bar - context.dp(6)
         rect.set(0f, top, w, top + bar)
         fill.shader = null; fill.color = Pal.track
         canvas.drawRoundRect(rect, bar, bar, fill)
@@ -248,7 +250,7 @@ class SakugaProgress(c: Context, private val key: Any, private val target: Int, 
         }
         if (Store.turbo || shown <= 1f || shown >= 99.5f) return
 
-        val cy = h / 2f
+        val cy = top + bar / 2f
         val r = context.dp(7).toFloat()
         // cailloux qui décollent derrière le nuage
         fill.color = Pal.IND; fill.alpha = 200
@@ -269,6 +271,23 @@ class SakugaProgress(c: Context, private val key: Any, private val target: Int, 
             canvas.drawCircle(px, py, r * p[2], fill); canvas.drawCircle(px, py, r * p[2], line)
         }
         for (p in puffs) canvas.drawCircle(x + p[0] * r, cy + p[1] * r + bob * (if (p[0] == 0f) -1 else 1), r * p[2] * 0.92f, fill.apply { alpha = 255 })
+
+        // ゴゴゴゴ : le lettrage tremble au-dessus du nuage tant que le transfert avance
+        val g = gogo ?: Fx.sfxBitmap(context, "gogo").also { gogo = it }
+        if (g != null) {
+            val ww = context.dp(44).toFloat()
+            val hh = ww * g.height / g.width
+            val gx = x.coerceIn(ww / 2f, w - ww / 2f)
+            val gy = top - r - hh / 2f + context.dp(2)
+            val jx = sin(phase * 6.0 * Math.PI).toFloat() * context.dp(1)
+            val jy = sin(phase * 8.0 * Math.PI + 1.0).toFloat() * context.dp(1)
+            gogoPaint.alpha = 235
+            canvas.save()
+            canvas.translate(gx + jx, gy + jy); canvas.rotate(-6f)
+            rect.set(-ww / 2f, -hh / 2f, ww / 2f, hh / 2f)
+            canvas.drawBitmap(g, null, rect, gogoPaint)
+            canvas.restore()
+        }
     }
 }
 
