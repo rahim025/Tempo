@@ -314,7 +314,16 @@ class MainActivity : AppCompatActivity() {
 
     private fun screen(title: String): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(24), dp(20), dp(12))
-        addView(label(title, 28f, bold = true))
+        if (title == "Tempo") {
+            // nom de l'appli : « t » du logo en valeur + petite barre dégradée dessous
+            addView(WordmarkView(this@MainActivity))
+            val accent = View(this@MainActivity).apply {
+                background = android.graphics.drawable.GradientDrawable(
+                    android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Pal.IND, Pal.CY)
+                ).apply { cornerRadius = dp(2).toFloat() }
+            }
+            addView(accent, LinearLayout.LayoutParams(dp(40), dp(4)).apply { topMargin = dp(8); bottomMargin = dp(8) })
+        } else addView(label(title, 28f, bold = true))
     }
 
     // ───────── Transfert ─────────

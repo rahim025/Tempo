@@ -335,3 +335,46 @@ class SplashView(c: Context, private val onDone: () -> Unit) : View(c) {
 
     override fun onDetachedFromWindow() { anim.cancel(); super.onDetachedFromWindow() }
 }
+
+
+/**
+ * Nom de l'appli dessiné avec le même trait arrondi que le logo : le « t » (en dégradé indigo → cyan, avec son point cyan)
+ * est mis en valeur, « empo » suit dans la couleur du texte.
+ */
+class WordmarkView(c: Context) : View(c) {
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+    private val stem = Path().apply { moveTo(54.8f, 30.8f); lineTo(54.8f, 64.4f); quadTo(54.8f, 78.8f, 69.2f, 78.8f) }
+    private val bar = Path().apply { moveTo(37.2f, 43.6f); lineTo(74f, 43.6f) }
+    private val eP = Path().apply { moveTo(91.1f, 61.6f); lineTo(127.1f, 61.6f); arcTo(RectF(91.1f, 43.6f, 127.1f, 79.6f), 0f, -315f) }
+    private val mP = Path().apply {
+        moveTo(144.1f, 79.6f); lineTo(144.1f, 61.6f); arcTo(RectF(144.1f, 43.6f, 166.1f, 79.6f), 180f, 180f)
+        lineTo(166.1f, 79.6f); lineTo(166.1f, 61.6f); arcTo(RectF(166.1f, 43.6f, 188.1f, 79.6f), 180f, 180f)
+        lineTo(188.1f, 79.6f)
+    }
+    private val pP = Path().apply { moveTo(205.1f, 98f); lineTo(205.1f, 61.6f); arcTo(RectF(205.1f, 43.6f, 241.1f, 79.6f), 180f, 360f) }
+    private val oP = Path().apply { moveTo(258.1f, 61.6f); arcTo(RectF(258.1f, 43.6f, 294.1f, 79.6f), 180f, 360f) }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val h = context.dp(44)
+        setMeasuredDimension((h * 268f / 79.1f).toInt(), h)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val sc = height / 79.1f
+        canvas.save()
+        canvas.scale(sc, sc)
+        canvas.translate(-31.6f, -24.4f)
+        // le « t » en valeur : dégradé de la couleur du bouton Envoyer
+        p.style = Paint.Style.STROKE
+        p.shader = LinearGradient(31.6f, 24f, 80f, 86f, Pal.IND, Pal.CY, Shader.TileMode.CLAMP)
+        p.strokeWidth = 12.8f; canvas.drawPath(stem, p)
+        p.strokeWidth = 11.2f; canvas.drawPath(bar, p)
+        // « empo » dans la couleur du texte
+        p.shader = null; p.color = Pal.ink; p.strokeWidth = 11f
+        canvas.drawPath(eP, p); canvas.drawPath(mP, p); canvas.drawPath(pP, p); canvas.drawPath(oP, p)
+        // le point cyan du logo
+        p.style = Paint.Style.FILL; p.color = Pal.CY
+        canvas.drawCircle(72.4f, 30.8f, 5.6f, p)
+        canvas.restore()
+    }
+}
