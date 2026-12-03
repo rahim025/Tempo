@@ -79,7 +79,7 @@ class TopTabs(c: Context, private val labels: List<String>, private val iconIds:
         if (i !in 0 until n || i == sel) return
         performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         val e = edges()
-        Fx.burstAt(this, (e[i] + e[i + 1]) / 2f, height / 2f, (e[i + 1] - e[i]) * 0.55f, height * 0.5f, "pon", true, 0.6f)
+        Fx.optionBurst(this, (e[i] + e[i + 1]) / 2f, (e[i + 1] - e[i]) * 0.55f, height * 0.5f, i, if (n > 2) 1 else 2, true)
         setSelected(i); onSelect(i)
     }
 
@@ -276,7 +276,7 @@ class TopTabs(c: Context, private val labels: List<String>, private val iconIds:
                     if (indexAt(ev.x) == i) {
                         performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                         val e = edges(); val tw = e[i + 1] - e[i]
-                        Fx.burstAt(this, (e[i] + e[i + 1]) / 2f, height / 2f, tw * 0.55f, height * 0.5f, if (i != sel) "pon" else null, true, 0.6f)
+                        Fx.optionBurst(this, (e[i] + e[i + 1]) / 2f, tw * 0.55f, height * 0.5f, i, if (n > 2) 1 else 2, i != sel)
                         if (i != sel) { setSelected(i); onSelect(i) } else playIcon(i)
                     }
                 }

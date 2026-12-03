@@ -65,6 +65,17 @@ object Fx {
         }
     }
 
+    private val optWords = listOf("pon", "don", "zuza", "kachi", "gogo", "shu")
+
+    /** Explosion d'une option (onglet) : chaque option a son propre lettrage, son nombre de pointes et sa force,
+     *  pour que deux options ne donnent jamais le même effet. kind : 0 barre du bas, 1 onglets du haut, 2 petite barre (2 options). */
+    fun optionBurst(v: View, cx: Float, bw: Float, bh: Float, i: Int, kind: Int, withWord: Boolean) {
+        val word = if (withWord) optWords[(i + kind * 2) % optWords.size] else null
+        val spikes = (i + kind) % 3 != 1
+        val power = 0.55f + 0.12f * ((i + kind) % 3)
+        burstAt(v, cx, v.height / 2f, bw, bh, word, spikes, power)
+    }
+
     fun burst(v: View, word: String? = "don", spikes: Boolean = true, power: Float = 1f) =
         burstAt(v, v.width / 2f, v.height / 2f, v.width.toFloat(), v.height.toFloat(), word, spikes, power)
 

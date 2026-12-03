@@ -284,11 +284,12 @@ class SplashView(c: Context, private val onDone: () -> Unit) : View(c) {
     }
 
     /** Explosion « sakuga » (en unités du logo) : 12 pointes autour d'une zone bw × bh et 4 nuages aux coins. */
-    private fun burst(canvas: Canvas, cx: Float, cy: Float, bw: Float, bh: Float, k: Float) {
+    private fun burst(canvas: Canvas, cx: Float, cy: Float, bw: Float, bh: Float, k: Float, floor: Float = 100000f, scale: Float = 1f) {
         if (k <= 0f || k >= 1f) return
+        canvas.save(); canvas.clipRect(-1000f, -1000f, 1000f, floor)   // le sol : rien ne passe en dessous
         val e = 1f - (1f - k) * (1f - k) * (1f - k)
         val fade = 1f - k
-        val len = 26f * e
+        val len = 26f * e * scale
         for (i in 0 until 12) {
             val ang = Math.toRadians(i * 30.0 + 8.0); val half = Math.toRadians(8.0)
             val ca = Math.cos(ang).toFloat(); val sa = Math.sin(ang).toFloat()
@@ -303,8 +304,8 @@ class SplashView(c: Context, private val onDone: () -> Unit) : View(c) {
             q.strokeWidth = 1.4f; q.color = Pal.IND; q.alpha = (fade * 255).toInt()
             canvas.drawPath(spike, q)
         }
-        val drift = 16f * e
-        val r = 4f + 7f * e
+        val drift = 16f * e * scale
+        val r = (4f + 7f * e) * scale
         for ((sx, sy) in listOf(-1 to -1, 1 to -1, 1 to 1, -1 to 1)) {
             val px = cx + sx * (bw / 2f * 0.85f + drift); val py = cy + sy * (bh / 2f * 0.8f + drift * 0.8f)
             p.style = Paint.Style.FILL; p.color = Color.WHITE; p.alpha = (fade * 235).toInt()
@@ -312,6 +313,7 @@ class SplashView(c: Context, private val onDone: () -> Unit) : View(c) {
             q.strokeWidth = 1.2f; q.color = Pal.CY; q.alpha = (fade * 255).toInt()
             canvas.drawCircle(px, py, r, q)
         }
+        canvas.restore()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -326,13 +328,13 @@ class SplashView(c: Context, private val onDone: () -> Unit) : View(c) {
         canvas.scale(sc, sc)
 
         // 1) le « t » tombe en traînée (étiré), s'écrase en touchant le sol, puis rebondit en ressort
-        // rythme : suspense en haut (le « t » flotte), chute qui accélère, arrêt sur image à l'impact, puis ressort
-        val d = ph(0.07f, 0.20f)
-        val v = ph(0.24f, 0.42f)
+        // rythme : suspense en haut, chute qui accélère, arrêt sur image à l'impact, puis ressort
+        val d = ph(0.07f, 0.22f)
+        val v = ph(0.27f, 0.45f)
         val yoff: Float; val sx: Float; val sy: Float
         if (fw < 0.07f) { yoff = -90f - 8f * Math.sin(Math.PI * ph(0f, 0.07f).toDouble()).toFloat(); sy = 1f; sx = 1f }
-        else if (fw < 0.20f) { yoff = -90f * (1f - d * d * d); sy = 1f + 0.8f * (1f - d); sx = 1f - 0.25f * (1f - d) }
-        else if (fw < 0.24f) { yoff = 0f; sy = 0.62f; sx = 1.32f }
+        else if (fw < 0.22f) { yoff = -90f * (1f - d * d * d); sy = 1f + 0.8f * (1f - d); sx = 1f - 0.25f * (1f - d) }
+        else if (fw < 0.27f) { yoff = 0f; sy = 0.62f; sx = 1.32f }
         else {
             val sq = (Math.exp(-4.0 * v) * Math.cos(v * 14.0)).toFloat()
             yoff = 0f; sy = 1f - 0.38f * sq; sx = 1f + 0.32f * sq
@@ -344,69 +346,38 @@ class SplashView(c: Context, private val onDone: () -> Unit) : View(c) {
         trace(canvas, barM, 1f, 11.2f, tCol)
         canvas.restore()
 
-        // 2) l'impact : pointes + nuages, et le ドン! claque en haut
-        burst(canvas, 54.8f, 70f, 56f, 20f, ph(0.20f, 0.42f))
-        if (fw >= 0.21f) {
+        // 2) l'impact : une grande explosion dessinée PAR-DESSUS le « t » (ses pointes partent de plus loin que lui,
+        // donc il ne la cache pas), et le ドン! claque à côté. Rien d'autre à ce moment-là.
+        burst(canvas, 54.8f, 62f, 70f, 58f, ph(0.22f, 0.52f), 100000f, 1.2f)
+        if (fw >= 0.23f) {
             val b = sfx ?: Fx.sfxBitmap(context, "don").also { sfx = it }
             if (b != null) {
-                val sz = back(ph(0.21f, 0.29f))
-                val al = if (fw < 0.62f) 255 else ((1f - ph(0.62f, 0.74f)) * 255).toInt()
-                val ww = 64f; val hh = ww * b.height / b.width
+                val sz = back(ph(0.23f, 0.32f))
+                val al = if (fw < 0.48f) 255 else ((1f - ph(0.48f, 0.60f)) * 255).toInt()
+                val ww = 70f; val hh = ww * b.height / b.width
                 sfxPaint.alpha = al.coerceIn(0, 255)
                 canvas.save()
-                canvas.translate(112f, 22f); canvas.rotate(-9f); canvas.scale(sz, sz)
+                canvas.translate(128f, 36f); canvas.rotate(-9f); canvas.scale(sz, sz)
                 dst.set(-ww / 2f, -hh / 2f, ww / 2f, hh / 2f)
                 canvas.drawBitmap(b, null, dst, sfxPaint)
                 canvas.restore()
             }
         }
 
-        // 2b) ゴゴゴ : le lettrage tremble pendant le suspense, avant la chute
-        if (fw < 0.22f) {
-            val g = Fx.sfxBitmap(context, "gogo")
-            if (g != null) {
-                val ww = 60f; val hh = ww * g.height / g.width
-                val jx = Math.sin(fw * 160.0).toFloat() * 2f; val jy = Math.sin(fw * 210.0 + 1.0).toFloat() * 2f
-                sfxPaint.alpha = (if (fw < 0.16f) 255 else ((1f - ph(0.16f, 0.22f)) * 255).toInt()).coerceIn(0, 255)
-                canvas.save()
-                canvas.translate(124f + jx, 36f + jy); canvas.rotate(-6f)
-                dst.set(-ww / 2f, -hh / 2f, ww / 2f, hh / 2f)
-                canvas.drawBitmap(g, null, dst, sfxPaint)
-                canvas.restore()
-            }
-        }
-
-        // 2c) le point cyan atterrit : petite explosion et ポン
-        burst(canvas, 72.4f, 32f, 14f, 10f, ph(0.46f, 0.68f))
-        if (fw >= 0.47f) {
-            val pb = Fx.sfxBitmap(context, "pon")
-            if (pb != null) {
-                val sz = back(ph(0.47f, 0.55f))
-                val al = if (fw < 0.80f) 255 else ((1f - ph(0.80f, 0.92f)) * 255).toInt()
-                val ww = 52f; val hh = ww * pb.height / pb.width
-                sfxPaint.alpha = al.coerceIn(0, 255)
-                canvas.save()
-                canvas.translate(138f, 58f); canvas.rotate(8f); canvas.scale(sz, sz)
-                dst.set(-ww / 2f, -hh / 2f, ww / 2f, hh / 2f)
-                canvas.drawBitmap(pb, null, dst, sfxPaint)
-                canvas.restore()
-            }
-        }
-
         // 3) le point cyan tombe sur le « t » (écrasement au contact) et des ondes partent
         for (i in 0..2) {
-            val k = ph(0.48f + i * 0.05f, 0.84f)
+            val k = ph(0.54f + i * 0.05f, 0.88f)
             if (k > 0f && k < 1f) {
                 p.style = Paint.Style.STROKE; p.strokeWidth = 1.4f; p.color = Pal.CY
                 p.alpha = ((1f - k) * 150).toInt()
                 canvas.drawCircle(72.4f, 30.8f, 6f + 64f * easeOut(k), p)
             }
         }
-        if (fw >= 0.34f) {
-            val dd = ph(0.34f, 0.48f)
-            val grow = ph(0.34f, 0.37f)
+        if (fw >= 0.42f) {
+            val dd = ph(0.42f, 0.54f)
+            val grow = ph(0.42f, 0.45f)
             val y = 30.8f - 50f * (1f - dd * dd)
-            val sq = if (dd < 1f) -0.25f * (1f - dd) else Math.sin(Math.PI * ph(0.48f, 0.58f).toDouble()).toFloat() * 0.9f
+            val sq = if (dd < 1f) -0.25f * (1f - dd) else Math.sin(Math.PI * ph(0.54f, 0.64f).toDouble()).toFloat() * 0.9f
             val rx = 5.6f * grow * (1f + 0.25f * sq)
             val ry = 5.6f * grow * (1f - 0.3f * sq)
             val base = y + 5.6f * grow
@@ -415,10 +386,10 @@ class SplashView(c: Context, private val onDone: () -> Unit) : View(c) {
         }
 
         // 4) les lettres e, m, p, o se tracent à la suite
-        trace(canvas, eM, easeOut(ph(0.46f, 0.56f)), 11f, ink)
-        trace(canvas, mM, easeOut(ph(0.50f, 0.60f)), 11f, ink)
-        trace(canvas, pM, easeOut(ph(0.54f, 0.64f)), 11f, ink)
-        trace(canvas, oM, easeOut(ph(0.58f, 0.68f)), 11f, ink)
+        trace(canvas, eM, easeOut(ph(0.56f, 0.66f)), 11f, ink)
+        trace(canvas, mM, easeOut(ph(0.60f, 0.70f)), 11f, ink)
+        trace(canvas, pM, easeOut(ph(0.64f, 0.74f)), 11f, ink)
+        trace(canvas, oM, easeOut(ph(0.68f, 0.78f)), 11f, ink)
         canvas.restore()
     }
 
