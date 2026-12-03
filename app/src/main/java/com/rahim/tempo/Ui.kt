@@ -231,13 +231,11 @@ fun android.app.Activity.styledDialog(title: String, msg: String? = null, body: 
 }
 
 /**
- * Écran de lancement : le « t » de Tempo se trace d'un seul trait, le point cyan rebondit trois fois puis saute sur le « t »,
- * des ondes partent du point, puis les lettres « e m p o » se tracent à la suite du « t » pendant que la caméra se recentre
- * sur le mot entier. Un tap passe l'animation.
+ * Écran de lancement « sakuga » (2,8 s) : le « t » tombe en traînée, s'écrase au sol (pointes, nuages et ドン!), rebondit en ressort,
+ * le point cyan tombe dessus avec des ondes, puis « empo » se trace. Un tap passe l'animation.
  */
 class SplashView(c: Context, private val onDone: () -> Unit) : View(c) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
-    private var t = 0f     // chronologie du logo (0..1)
     private var fw = 0f    // chronologie totale (0..1)
     private val stem = Path().apply { moveTo(54.8f, 30.8f); lineTo(54.8f, 64.4f); quadTo(54.8f, 78.8f, 69.2f, 78.8f) }
     private val bar = Path().apply { moveTo(37.2f, 43.6f); lineTo(74f, 43.6f) }
@@ -256,19 +254,24 @@ class SplashView(c: Context, private val onDone: () -> Unit) : View(c) {
     private val pM = PathMeasure(pP, false)
     private val oM = PathMeasure(oP, false)
     private val seg = Path()
+    private val spike = Path()
+    private val q = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND }
+    private val lav = 0xFFEDE9FE.toInt()
+    private var sfx: Bitmap? = null
+    private val sfxPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val dst = RectF()
     private val anim = ValueAnimator.ofFloat(0f, 1f).apply {
-        duration = 4600; interpolator = LinearInterpolator()
-        addUpdateListener { fw = it.animatedValue as Float; t = minOf(1f, fw / 0.78f); invalidate() }
+        duration = 2800; interpolator = LinearInterpolator()
+        addUpdateListener { fw = it.animatedValue as Float; invalidate() }
         addListener(object : android.animation.AnimatorListenerAdapter() {
             override fun onAnimationEnd(a: android.animation.Animator) { onDone() }
         })
     }
     init { isClickable = true; setOnClickListener { anim.end() }; anim.start() }
 
-    private fun ph(a: Float, b: Float): Float = ((t - a) / (b - a)).coerceIn(0f, 1f)
-    private fun phW(a: Float, b: Float): Float = ((fw - a) / (b - a)).coerceIn(0f, 1f)
+    private fun ph(a: Float, b: Float): Float = ((fw - a) / (b - a)).coerceIn(0f, 1f)
     private fun easeOut(x: Float): Float { val k = 1f - x; return 1f - k * k * k }
-    private fun easeInOut(x: Float): Float { val k = -2f * x + 2f; return if (x < 0.5f) 4f * x * x * x else 1f - k * k * k / 2f }
+    private fun back(x: Float): Float { val k = x - 1f; return 1f + 2.7f * k * k * k + 1.7f * k * k }
 
     private fun trace(canvas: Canvas, m: PathMeasure, f: Float, w: Float, color: Int) {
         if (f <= 0f) return
@@ -280,73 +283,107 @@ class SplashView(c: Context, private val onDone: () -> Unit) : View(c) {
         canvas.drawPath(seg, p)
     }
 
+    /** Explosion « sakuga » (en unités du logo) : 12 pointes autour d'une zone bw × bh et 4 nuages aux coins. */
+    private fun burst(canvas: Canvas, cx: Float, cy: Float, bw: Float, bh: Float, k: Float) {
+        if (k <= 0f || k >= 1f) return
+        val e = 1f - (1f - k) * (1f - k) * (1f - k)
+        val fade = 1f - k
+        val len = 26f * e
+        for (i in 0 until 12) {
+            val ang = Math.toRadians(i * 30.0 + 8.0); val half = Math.toRadians(8.0)
+            val ca = Math.cos(ang).toFloat(); val sa = Math.sin(ang).toFloat()
+            val rx = bw / 2f; val ry = bh / 2f
+            spike.reset()
+            spike.moveTo(cx + Math.cos(ang - half).toFloat() * rx, cy + Math.sin(ang - half).toFloat() * ry)
+            spike.lineTo(cx + ca * (rx + len), cy + sa * (ry + len))
+            spike.lineTo(cx + Math.cos(ang + half).toFloat() * rx, cy + Math.sin(ang + half).toFloat() * ry)
+            spike.close()
+            p.style = Paint.Style.FILL; p.color = lav; p.alpha = (fade * 255).toInt()
+            canvas.drawPath(spike, p)
+            q.strokeWidth = 1.4f; q.color = Pal.IND; q.alpha = (fade * 255).toInt()
+            canvas.drawPath(spike, q)
+        }
+        val drift = 16f * e
+        val r = 4f + 7f * e
+        for ((sx, sy) in listOf(-1 to -1, 1 to -1, 1 to 1, -1 to 1)) {
+            val px = cx + sx * (bw / 2f * 0.85f + drift); val py = cy + sy * (bh / 2f * 0.8f + drift * 0.8f)
+            p.style = Paint.Style.FILL; p.color = Color.WHITE; p.alpha = (fade * 235).toInt()
+            canvas.drawCircle(px, py, r, p); canvas.drawCircle(px + sx * r * 0.7f, py, r * 0.65f, p); canvas.drawCircle(px, py + sy * r * 0.7f, r * 0.6f, p)
+            q.strokeWidth = 1.2f; q.color = Pal.CY; q.alpha = (fade * 255).toInt()
+            canvas.drawCircle(px, py, r, q)
+        }
+    }
+
     override fun onDraw(canvas: Canvas) {
         canvas.drawColor(Pal.bg)
-        val s = minOf(width, height) * 0.46f
-        val u = s / 108f
-        val u2 = minOf(u, width * 0.84f / 268f)
+        val sc = minOf(minOf(width, height) * 0.46f / 108f, width * 0.84f / 268f)
         val cx = width / 2f
         val cy = height / 2f
         val ink = if (Pal.dark) Pal.IND else 0xFF3730A3.toInt()
 
-        // la caméra se recentre et se dézoome pour cadrer le mot entier
-        val m = easeInOut(phW(0.62f, 0.82f))
-        val sc = u + (u2 - u) * m
-        val ucx = 54f + (165.6f - 54f) * m
-        val ucy = 54f + 10f * m
-
         canvas.save()
-        canvas.translate(cx - ucx * sc, cy - ucy * sc)
+        canvas.translate(cx - 165.6f * sc, cy - 64f * sc)
         canvas.scale(sc, sc)
 
-        // ondes qui partent du point cyan
-        p.style = Paint.Style.STROKE; p.strokeWidth = 1.4f; p.color = Pal.CY
+        // 1) le « t » tombe en traînée (étiré), s'écrase en touchant le sol, puis rebondit en ressort
+        val d = ph(0f, 0.16f)
+        val v = ph(0.16f, 0.36f)
+        val yoff: Float; val sx: Float; val sy: Float
+        if (fw < 0.16f) { yoff = -90f * (1f - d * d); sy = 1f + 0.6f * (1f - d); sx = 1f - 0.2f * (1f - d) }
+        else {
+            val sq = (Math.exp(-4.0 * v) * Math.cos(v * 14.0)).toFloat()
+            yoff = 0f; sy = 1f - 0.35f * sq; sx = 1f + 0.3f * sq
+        }
+        val tCol = (ink and 0xFFFFFF) or ((ph(0f, 0.03f) * 255).toInt() shl 24)
+        canvas.save()
+        canvas.translate(54.8f, 79f + yoff); canvas.scale(sx, sy); canvas.translate(-54.8f, -79f)
+        trace(canvas, stemM, 1f, 12.8f, tCol)
+        trace(canvas, barM, 1f, 11.2f, tCol)
+        canvas.restore()
+
+        // 2) l'impact : pointes + nuages, et le ドン! claque en haut
+        burst(canvas, 54.8f, 70f, 56f, 20f, ph(0.16f, 0.38f))
+        if (fw >= 0.17f) {
+            val b = sfx ?: Fx.sfxBitmap(context, "don").also { sfx = it }
+            if (b != null) {
+                val sz = back(ph(0.17f, 0.25f))
+                val al = if (fw < 0.6f) 255 else ((1f - ph(0.6f, 0.72f)) * 255).toInt()
+                val ww = 64f; val hh = ww * b.height / b.width
+                sfxPaint.alpha = al.coerceIn(0, 255)
+                canvas.save()
+                canvas.translate(112f, 22f); canvas.rotate(-9f); canvas.scale(sz, sz)
+                dst.set(-ww / 2f, -hh / 2f, ww / 2f, hh / 2f)
+                canvas.drawBitmap(b, null, dst, sfxPaint)
+                canvas.restore()
+            }
+        }
+
+        // 3) le point cyan tombe sur le « t » (écrasement au contact) et des ondes partent
         for (i in 0..2) {
-            val k = ph(0.78f + i * 0.06f, 1f)
+            val k = ph(0.46f + i * 0.05f, 0.82f)
             if (k > 0f && k < 1f) {
+                p.style = Paint.Style.STROKE; p.strokeWidth = 1.4f; p.color = Pal.CY
                 p.alpha = ((1f - k) * 150).toInt()
                 canvas.drawCircle(72.4f, 30.8f, 6f + 64f * easeOut(k), p)
             }
         }
-
-        // le « t » se trace d'un trait : pied courbe puis barre
-        trace(canvas, stemM, easeOut(ph(0.04f, 0.34f)), 12.8f, ink)
-        trace(canvas, barM, easeOut(ph(0.30f, 0.46f)), 11.2f, ink)
-
-        // les lettres e, m, p, o se tracent à la suite, presque en même temps
-        trace(canvas, eM, easeOut(phW(0.62f, 0.74f)), 11f, ink)
-        trace(canvas, mM, easeOut(phW(0.66f, 0.80f)), 11f, ink)
-        trace(canvas, pM, easeOut(phW(0.70f, 0.84f)), 11f, ink)
-        trace(canvas, oM, easeOut(phW(0.74f, 0.88f)), 11f, ink)
-
-        // le point cyan rebondit trois fois en avançant, puis saute sur le « t »
-        if (t >= 0.38f) {
-            val grow = ph(0.38f, 0.41f)
-            val x: Float; val y: Float; val sq: Float
-            if (t < 0.64f) {
-                val a0: Float; val a1: Float; val h: Float
-                if (t < 0.49f) { a0 = 0.38f; a1 = 0.49f; h = 34f }
-                else if (t < 0.58f) { a0 = 0.49f; a1 = 0.58f; h = 18f }
-                else { a0 = 0.58f; a1 = 0.64f; h = 8f }
-                val v = ph(a0, a1)
-                x = 12f + 54f * ph(0.38f, 0.64f)
-                y = 94f - h * 4f * v * (1f - v)
-                sq = maxOf(0f, 1f - minOf(v, 1f - v) / 0.15f)
-            } else if (t < 0.78f) {
-                val v = ph(0.64f, 0.78f)
-                x = 66f + 6.4f * v
-                y = 94f - 63.2f * v - 88f * v * (1f - v)
-                sq = maxOf(0f, 1f - v / 0.15f)
-            } else {
-                x = 72.4f; y = 30.8f
-                sq = Math.sin(Math.PI * ph(0.78f, 0.88f).toDouble()).toFloat()
-            }
+        if (fw >= 0.30f) {
+            val dd = ph(0.30f, 0.46f)
+            val grow = ph(0.30f, 0.33f)
+            val y = 30.8f - 50f * (1f - dd * dd)
+            val sq = if (dd < 1f) -0.25f * (1f - dd) else Math.sin(Math.PI * ph(0.46f, 0.56f).toDouble()).toFloat() * 0.9f
             val rx = 5.6f * grow * (1f + 0.25f * sq)
             val ry = 5.6f * grow * (1f - 0.3f * sq)
-            val cyc = y + 5.6f * grow - ry
+            val base = y + 5.6f * grow
             p.style = Paint.Style.FILL; p.color = Pal.CY
-            canvas.drawOval(x - rx, cyc - ry, x + rx, cyc + ry, p)
+            canvas.drawOval(72.4f - rx, base - 2f * ry, 72.4f + rx, base, p)
         }
+
+        // 4) les lettres e, m, p, o se tracent à la suite
+        trace(canvas, eM, easeOut(ph(0.40f, 0.52f)), 11f, ink)
+        trace(canvas, mM, easeOut(ph(0.44f, 0.58f)), 11f, ink)
+        trace(canvas, pM, easeOut(ph(0.48f, 0.62f)), 11f, ink)
+        trace(canvas, oM, easeOut(ph(0.52f, 0.66f)), 11f, ink)
         canvas.restore()
     }
 
