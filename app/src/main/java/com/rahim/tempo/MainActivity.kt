@@ -474,7 +474,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** RECEVOIR : simple et rapide, on cherche le téléphone qui envoie et on se connecte (tout seul s'il n'y en a qu'un). */
+    /** Wi-Fi éteint = Nearby reste en Bluetooth (~0,1 Mo/s). On prévient et on ouvre le panneau Wi-Fi. */
+    private fun ensureWifi() {
+        val wm = applicationContext.getSystemService(WIFI_SERVICE) as android.net.wifi.WifiManager
+        if (!wm.isWifiEnabled) {
+            toast("Active le Wi-Fi (sur les 2 téléphones) pour un transfert rapide")
+            try { startActivity(Intent(android.provider.Settings.Panel.ACTION_WIFI)) } catch (e: Exception) { }
+        }
+    }
+
     private fun receive() {
+        ensureWifi()
         withPerms(Transfer.perms()) {
             Transfer.search()
             show(0)
@@ -483,6 +493,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun sendSelection() {
         if (Sel.items.isEmpty()) { toast("Choisis d'abord des fichiers"); show(1); return }
+        ensureWifi()
         withPerms(Transfer.perms()) {
             if (Transfer.connected.isEmpty()) Transfer.advertise()
             Transfer.send(Sel.items.values.toList()); Sel.items.clear()
