@@ -40,7 +40,7 @@ class Active(val name: String, val total: Long, val sent: Boolean, val peer: Str
 
 object Transfer {
     private const val SERVICE = "com.rahim.tempo"
-    private val strategy get() = if (Store.fastMode || Store.turbo) Strategy.P2P_POINT_TO_POINT else Strategy.P2P_CLUSTER
+    private val strategy get() = Strategy.P2P_POINT_TO_POINT
     private lateinit var app: Context
     private lateinit var client: ConnectionsClient
     private val main = Handler(Looper.getMainLooper())
@@ -91,7 +91,7 @@ object Transfer {
         main.postDelayed({
             changePending = false
             try { onChange?.invoke() } catch (e: Throwable) { onMessage?.invoke("Erreur d'affichage : ${e.message}") }
-        }, if (Store.turbo) 400L else 150L)
+        }, if (active.values.any { !it.ok && !it.failed }) 500L else 150L)
     }
     private fun say(s: String) = onMessage?.invoke(s)
 
@@ -119,10 +119,16 @@ object Transfer {
             }
     }
 
+    private val connecting = HashSet<String>()
     fun connect(id: String) {
+        // déjà connecté ou demande déjà en cours (connexion automatique) : on ne redemande pas -> évite l'erreur 8003
+        if (connected.containsKey(id) || !connecting.add(id)) return
         outgoing.add(id)
         client.requestConnection(Avatars.wire(), id, connectionCb)
-            .addOnFailureListener { outgoing.remove(id); say("Connexion impossible : ${it.message}") }
+            .addOnFailureListener {
+                if (it.message?.contains("ALREADY_CONNECTED") == true) return@addOnFailureListener
+                connecting.remove(id); outgoing.remove(id); say("Connexion impossible : ${it.message}")
+            }
     }
 
     fun accept(id: String) { client.acceptConnection(id, payloadCb) }
@@ -136,7 +142,7 @@ object Transfer {
     fun stopAll() {
         client.stopAllEndpoints(); client.stopAdvertising(); client.stopDiscovery()
         connected.clear(); found.clear(); queue.clear(); incoming.clear(); finished.clear(); mode = 0
-        outgoing.clear(); tried.clear()
+        outgoing.clear(); tried.clear(); connecting.clear(); releaseLocks()
         changed()
     }
 
@@ -163,6 +169,29 @@ object Transfer {
 
     private val sentUris = HashMap<Long, String>()
 
+    /** Qualité de la liaison Nearby : LOW = Bluetooth (lent), HIGH = Wi-Fi (rapide). */
+    var link = 0
+    private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
+    private var cpuLock: android.os.PowerManager.WakeLock? = null
+    @Suppress("DEPRECATION")
+    private fun acquireLocks() {
+        try {
+            if (wifiLock == null) {
+                val wm = app.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager
+                wifiLock = wm.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "tempo:wifi").apply { setReferenceCounted(false); acquire() }
+            }
+            if (cpuLock == null) {
+                val pm = app.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+                cpuLock = pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "tempo:cpu").apply { setReferenceCounted(false); acquire(60 * 60 * 1000L) }
+            }
+        } catch (e: Throwable) { }
+    }
+    private fun releaseLocks() {
+        try { wifiLock?.takeIf { it.isHeld }?.release() } catch (e: Throwable) { }
+        try { cpuLock?.takeIf { it.isHeld }?.release() } catch (e: Throwable) { }
+        wifiLock = null; cpuLock = null; link = 0
+    }
+
     private val discoveryCb = object : EndpointDiscoveryCallback() {
         override fun onEndpointFound(id: String, info: DiscoveredEndpointInfo) {
             try {
@@ -188,9 +217,11 @@ object Transfer {
         }
 
         override fun onConnectionResult(id: String, result: ConnectionResolution) {
+            connecting.remove(id)
             try {
             if (result.status.isSuccess) {
                 connected[id] = pendingNames[id] ?: id
+                acquireLocks()
                 found.remove(id)
                 if (mode == 2) client.stopDiscovery()
                 tried.clear()
@@ -204,7 +235,19 @@ object Transfer {
 
         override fun onDisconnected(id: String) {
             say("Déconnecté de ${connected[id] ?: id}")
-            connected.remove(id); changed()
+            connected.remove(id); connecting.remove(id)
+            if (connected.isEmpty()) releaseLocks()
+            changed()
+        }
+
+        override fun onBandwidthChanged(id: String, info: BandwidthInfo) {
+            link = info.quality
+            say(when (info.quality) {
+                BandwidthInfo.Quality.HIGH -> "Liaison Wi-Fi rapide activée"
+                BandwidthInfo.Quality.MEDIUM -> "Liaison moyenne"
+                else -> "Liaison Bluetooth lente : active le Wi-Fi et la Position sur les deux téléphones"
+            })
+            changed()
         }
     }
 
@@ -276,7 +319,7 @@ object Transfer {
             put(MediaStore.Downloads.IS_PENDING, 1)
         }
         val dest = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IOException("Création impossible")
-        cr.openInputStream(src)?.use { i -> cr.openOutputStream(dest)?.use { o -> i.copyTo(o, if (Store.turbo) 4 shl 20 else 1 shl 20) } }
+        cr.openInputStream(src)?.use { i -> cr.openOutputStream(dest)?.use { o -> i.copyTo(o, 4 shl 20) } }
         cr.update(dest, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
         return dest
     }

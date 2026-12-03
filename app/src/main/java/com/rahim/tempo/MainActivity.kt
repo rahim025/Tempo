@@ -293,7 +293,13 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        Transfer.onChange = { refresh?.invoke(); updateSelBar() }
+        Transfer.onChange = {
+            refresh?.invoke(); updateSelBar()
+            // écran allumé pendant un transfert (sinon Android bride le Wi-Fi)
+            val busy = Transfer.connected.isNotEmpty() || Transfer.active.values.any { !it.ok && !it.failed }
+            if (busy) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
         Transfer.onMessage = { toast(it) }
         Transfer.onAuth = { id, info -> askAuth(id, info) }
         Transfer.onPermission = { runOnUiThread { permDialog() } }
