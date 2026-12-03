@@ -11,6 +11,7 @@ import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
+import android.view.animation.AccelerateInterpolator
 import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
 import androidx.activity.OnBackPressedCallback
@@ -143,15 +144,42 @@ class MainActivity : AppCompatActivity() {
         if (!Sel.has(it)) Sel.toggle(it)
     }
 
+    /** Transition entre onglets : 0 glissement, 1 zoom + fondu, 2 cascade, 3 aucune. */
     private fun show(i: Int) {
-        val changed = lastTab != i
+        val prev = lastTab
+        val changed = prev != i
         lastTab = i; refresh = null
-        content.removeAllViews()
+        while (content.childCount > 1) { content.getChildAt(0).animate().cancel(); content.removeViewAt(0) }
+        val old = content.getChildAt(0)
         val v = when (i) { 0 -> homeScreen(); 1 -> filesScreen(); 2 -> historyScreen(); else -> settingsScreen() }
         content.addView(v)
-        if (changed) {
-            v.alpha = 0f; v.translationY = dp(14).toFloat()
-            v.animate().alpha(1f).translationY(0f).setDuration(240).setInterpolator(DecelerateInterpolator()).start()
+        val style = Store.transition
+        if (!changed || old == null || style == 3) {
+            if (old != null) content.removeView(old)
+        } else when (style) {
+            0 -> { // glissement dans le sens du déplacement (A → B vers la droite, B → A vers la gauche)
+                val dx = content.width * 0.28f * (if (i > prev) 1 else -1)
+                v.alpha = 0f; v.translationX = dx
+                v.animate().alpha(1f).translationX(0f).setDuration(320).setInterpolator(DecelerateInterpolator(2f)).start()
+                old.animate().alpha(0f).translationX(-dx).setDuration(240).setInterpolator(AccelerateInterpolator())
+                    .withEndAction { content.removeView(old) }.start()
+            }
+            1 -> { // l'ancien écran s'efface en grossissant, le nouveau arrive en se posant
+                v.alpha = 0f; v.scaleX = 0.92f; v.scaleY = 0.92f
+                v.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(300).setInterpolator(DecelerateInterpolator()).start()
+                old.animate().alpha(0f).scaleX(1.06f).scaleY(1.06f).setDuration(200)
+                    .withEndAction { content.removeView(old) }.start()
+            }
+            else -> { // cascade : chaque bloc de l'écran monte l'un après l'autre
+                content.removeView(old)
+                val g = (if (v is ScrollView) v.getChildAt(0) else v) as? ViewGroup
+                if (g != null) for (k in 0 until g.childCount) {
+                    val c = g.getChildAt(k)
+                    c.alpha = 0f; c.translationY = dp(22).toFloat()
+                    c.animate().alpha(1f).translationY(0f).setStartDelay(35L * k).setDuration(320)
+                        .setInterpolator(DecelerateInterpolator()).start()
+                }
+            }
         }
         navBar.setSelected(i)
         updateSelBar()
@@ -555,6 +583,12 @@ class MainActivity : AppCompatActivity() {
             isChecked = Store.fastMode
             setOnCheckedChangeListener { _, v -> Store.fastMode = v; Transfer.stopAll(); toast(if (v) "Mode 1 téléphone (rapide)" else "Mode groupe") }
         }, null))
+        val tnames = listOf("Glissement", "Zoom et fondu", "Cascade", "Aucune")
+        col.addView(setRow("Animation des onglets", tnames[Store.transition], null) {
+            AlertDialog.Builder(this).setTitle("Animation des onglets")
+                .setSingleChoiceItems(tnames.toTypedArray(), Store.transition) { d, w -> Store.transition = w; d.dismiss(); show(3) }
+                .show()
+        })
         col.addView(setRow("Effacer l'historique", "Les fichiers reçus restent dans Téléchargements/Tempo", null) {
             AlertDialog.Builder(this).setMessage("Effacer tout l'historique ?")
                 .setPositiveButton("Effacer") { _, _ -> Store.clear(); toast("Historique effacé") }

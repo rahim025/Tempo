@@ -45,6 +45,9 @@ object Store {
     var hideSmall: Boolean
         get() = sp.getBoolean("hideSmall", false)
         set(v) { sp.edit().putBoolean("hideSmall", v).apply() }
+    var transition: Int
+        get() = sp.getInt("trans", 0).coerceIn(0, 3)
+        set(v) { sp.edit().putInt("trans", v).apply() }
     var fastMode: Boolean
         get() = sp.getBoolean("fast", true)
         set(v) { sp.edit().putBoolean("fast", v).apply() }
