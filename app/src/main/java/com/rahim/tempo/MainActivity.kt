@@ -99,7 +99,7 @@ class MainActivity : AppCompatActivity() {
         })
         val frame = FrameLayout(this).apply { setBackgroundColor(Pal.bg) }
         frame.addView(root, FrameLayout.LayoutParams(-1, -1))
-        // Écran de lancement animé (l'homme, le téléphone lancé qui devient le logo) : une fois par ouverture de l'appli
+        // Écran de lancement animé (le « t » se trace, le point cyan jaillit, des ondes partent) : une fois par ouverture de l'appli
         if (savedInstanceState == null) {
             var gone = false
             var splash: SplashView? = null

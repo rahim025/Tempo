@@ -213,192 +213,124 @@ fun android.app.Activity.styledDialog(title: String, msg: String? = null, body: 
     return d
 }
 
-
 /**
- * Écran de lancement : un homme en costume entre par la gauche (côté Envoyer), marche (jambes à genoux, bras opposés,
- * balancement du corps), se tourne face à l'écran, cligne des yeux, sort son téléphone de sa poche, le montre,
- * le lance en l'air en le suivant du regard puis repart à droite, passant derrière le logo qui prend sa place au milieu de l'écran. Un tap passe l'animation.
+ * Écran de lancement : le « t » de Tempo se trace d'un seul trait, le point cyan rebondit trois fois puis saute sur le « t »,
+ * des ondes partent du point, puis les lettres « e m p o » se tracent à la suite du « t » pendant que la caméra se recentre
+ * sur le mot entier. Un tap passe l'animation.
  */
 class SplashView(c: Context, private val onDone: () -> Unit) : View(c) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
-    private var t = 0f
+    private var t = 0f     // chronologie du logo (0..1)
+    private var fw = 0f    // chronologie totale (0..1)
+    private val stem = Path().apply { moveTo(54.8f, 30.8f); lineTo(54.8f, 64.4f); quadTo(54.8f, 78.8f, 69.2f, 78.8f) }
+    private val bar = Path().apply { moveTo(37.2f, 43.6f); lineTo(74f, 43.6f) }
+    private val eP = Path().apply { moveTo(91.1f, 61.6f); lineTo(127.1f, 61.6f); arcTo(RectF(91.1f, 43.6f, 127.1f, 79.6f), 0f, -315f) }
+    private val mP = Path().apply {
+        moveTo(144.1f, 79.6f); lineTo(144.1f, 61.6f); arcTo(RectF(144.1f, 43.6f, 166.1f, 79.6f), 180f, 180f)
+        lineTo(166.1f, 79.6f); lineTo(166.1f, 61.6f); arcTo(RectF(166.1f, 43.6f, 188.1f, 79.6f), 180f, 180f)
+        lineTo(188.1f, 79.6f)
+    }
+    private val pP = Path().apply { moveTo(205.1f, 98f); lineTo(205.1f, 61.6f); arcTo(RectF(205.1f, 43.6f, 241.1f, 79.6f), 180f, 360f) }
+    private val oP = Path().apply { moveTo(258.1f, 61.6f); arcTo(RectF(258.1f, 43.6f, 294.1f, 79.6f), 180f, 360f) }
+    private val stemM = PathMeasure(stem, false)
+    private val barM = PathMeasure(bar, false)
+    private val eM = PathMeasure(eP, false)
+    private val mM = PathMeasure(mP, false)
+    private val pM = PathMeasure(pP, false)
+    private val oM = PathMeasure(oP, false)
+    private val seg = Path()
     private val anim = ValueAnimator.ofFloat(0f, 1f).apply {
-        duration = 6400; interpolator = LinearInterpolator()
-        addUpdateListener { t = it.animatedValue as Float; invalidate() }
+        duration = 4600; interpolator = LinearInterpolator()
+        addUpdateListener { fw = it.animatedValue as Float; t = minOf(1f, fw / 0.78f); invalidate() }
         addListener(object : android.animation.AnimatorListenerAdapter() {
             override fun onAnimationEnd(a: android.animation.Animator) { onDone() }
         })
     }
     init { isClickable = true; setOnClickListener { anim.end() }; anim.start() }
 
-    private fun sn(x: Float) = Math.sin(x.toDouble()).toFloat()
-    private fun cs(x: Float) = Math.cos(x.toDouble()).toFloat()
-    private fun seg(v: Float, a: Float, b: Float) = ((v - a) / (b - a)).coerceIn(0f, 1f)
-    private fun ease(x: Float) = x * x * (3f - 2f * x)
-    private fun lerp(a: Float, b: Float, k: Float) = a + (b - a) * k
+    private fun ph(a: Float, b: Float): Float = ((t - a) / (b - a)).coerceIn(0f, 1f)
+    private fun phW(a: Float, b: Float): Float = ((fw - a) / (b - a)).coerceIn(0f, 1f)
+    private fun easeOut(x: Float): Float { val k = 1f - x; return 1f - k * k * k }
+    private fun easeInOut(x: Float): Float { val k = -2f * x + 2f; return if (x < 0.5f) 4f * x * x * x else 1f - k * k * k / 2f }
 
-    // bras droit : angle d'épaule et pliure du coude, image par image (repos, poche, sortie, montre, élan, lancer, retour)
-    private val kt = floatArrayOf(0f, 0.47f, 0.51f, 0.56f, 0.62f, 0.67f, 0.69f, 0.715f, 0.80f, 1f)
-    private val ka = floatArrayOf(0.06f, 0.06f, 0.35f, 0.35f, 0.5f, 0.5f, 0.1f, 2.6f, 0.06f, 0.06f)
-    private val kb = floatArrayOf(0.1f, 0.1f, -0.5f, -0.5f, 1.6f, 1.6f, 0.2f, 0.3f, 0.1f, 0.1f)
-    private fun key(arr: FloatArray, v: Float): Float {
-        var i = 0
-        while (i < kt.size - 2 && v >= kt[i + 1]) i++
-        return lerp(arr[i], arr[i + 1], ease(seg(v, kt[i], kt[i + 1])))
+    private fun trace(canvas: Canvas, m: PathMeasure, f: Float, w: Float, color: Int) {
+        if (f <= 0f) return
+        seg.reset()
+        m.getSegment(0f, m.length * f, seg, true)
+        seg.rLineTo(0f, 0f)
+        p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND; p.strokeJoin = Paint.Join.ROUND
+        p.strokeWidth = w; p.color = color
+        canvas.drawPath(seg, p)
     }
 
-    private fun fillP(col: Int, a: Int = 255) { p.style = Paint.Style.FILL; p.shader = null; p.color = col; p.alpha = a.coerceIn(0, 255) }
-    private fun oval(cv: Canvas, x: Float, y: Float, rx: Float, ry: Float) { cv.drawOval(x - rx, y - ry, x + rx, y + ry, p) }
-    private fun line(cv: Canvas, x1: Float, y1: Float, x2: Float, y2: Float, w: Float, col: Int, a: Int = 255) {
-        p.style = Paint.Style.STROKE; p.shader = null; p.strokeWidth = w; p.strokeCap = Paint.Cap.ROUND; p.color = col; p.alpha = a.coerceIn(0, 255)
-        cv.drawLine(x1, y1, x2, y2, p)
-    }
+    override fun onDraw(canvas: Canvas) {
+        canvas.drawColor(Pal.bg)
+        val s = minOf(width, height) * 0.46f
+        val u = s / 108f
+        val u2 = minOf(u, width * 0.84f / 268f)
+        val cx = width / 2f
+        val cy = height / 2f
+        val ink = if (Pal.dark) Pal.IND else 0xFF3730A3.toInt()
 
-    override fun onDraw(cv: Canvas) {
-        cv.drawColor(Pal.bg)
-        // marche lente puis le reste de la scène : u = temps de scène (0..1)
-        val u = if (t < 0.35f) t / 0.35f * 0.34f else 0.34f + (t - 0.35f) / 0.65f * 0.66f
-        val w = width.toFloat(); val h = height.toFloat(); val cx = w / 2
-        val H = h * 0.30f; val feetY = h * 0.80f
-        val logoR = minOf(w, h) * 0.15f; val logoY = h * 0.46f
-        val suit = 0xFF4338CA.toInt(); val suitDk = 0xFF3730A3.toInt(); val pants = 0xFF312E81.toInt()
-        val skin = 0xFFF2C6A0.toInt(); val hair = 0xFF1F2937.toInt()
+        // la caméra se recentre et se dézoome pour cadrer le mot entier
+        val m = easeInOut(phW(0.62f, 0.82f))
+        val sc = u + (u2 - u) * m
+        val ucx = 54f + (165.6f - 54f) * m
+        val ucy = 54f + 10f * m
 
-        val walk = seg(u, 0f, 0.34f); val ew = ease(walk)
-        val turn = ease(seg(u, 0.33f, 0.40f)) * (1f - ease(seg(u, 0.745f, 0.79f))); val sw = 1f - turn
-        val xo = ease(seg(u, 0.745f, 0.99f))
-        val x = if (u < 0.745f) lerp(-0.12f * w, cx, ew) else lerp(cx, w + 0.3f * H, xo)
-        val ph = (ew + xo) * 4f * Math.PI.toFloat()
-        val bob = Math.abs(sn(ph)) * 0.008f * H * sw
-        val bx = x + 0.035f * H * sw
-        val bw = 0.55f + 0.45f * turn
-        val hipY = feetY - 0.42f * H - bob
-        val topY = feetY - 0.76f * H - bob + sn(u * 50f) * 0.003f * H * turn
-        val shY = topY + 0.05f * H
-        val lx0 = bx - 0.14f * H * bw; val rx0 = bx + 0.14f * H * bw
-        val seg1 = 0.16f * H
+        canvas.save()
+        canvas.translate(cx - ucx * sc, cy - ucy * sc)
+        canvas.scale(sc, sc)
 
-        // bras droit (clés) + bras gauche (relâché)
-        val aR = key(ka, u) - sn(ph) * 0.5f * sw
-        val bR = key(kb, u) + 0.35f * sw
-        val eRx = rx0 + seg1 * sn(aR); val eRy = shY + seg1 * cs(aR)
-        val hRx = eRx + seg1 * sn(aR + bR); val hRy = eRy + seg1 * cs(aR + bR)
-        val dirL = lerp(1f, -1f, turn)
-        val aL = 0.06f * turn + sn(ph) * 0.5f * sw
-        val bL = 0.35f * sw + 0.1f * turn
-        val eLx = lx0 + dirL * seg1 * sn(aL); val eLy = shY + seg1 * cs(aL)
-        val hLx = eLx + dirL * seg1 * sn(aL + bL); val hLy = eLy + seg1 * cs(aL + bL)
-
-        // regard et clignements
-        val d1 = ease(seg(u, 0.55f, 0.59f)); val d2 = ease(seg(u, 0.67f, 0.72f))
-        val d3 = ease(seg(u, 0.77f, 0.80f))
-        val ly = 0.8f * d1 * (1f - d2) - 1f * d2 * (1f - d3)
-        var blink = 0f
-        for (cc in floatArrayOf(0.43f, 0.585f, 0.77f)) blink = Math.max(blink, 1f - Math.abs(u - cc) / 0.012f)
-        val eyeOpen = 1f - blink.coerceIn(0f, 1f)
-
-        val phW = 0.035f * H; val phH = 0.06f * H
-        fun phone(px: Float, py: Float, rot: Float, sc: Float, al: Int, lit: Float) {
-            cv.save(); cv.translate(px, py); cv.rotate(rot); cv.scale(sc, sc)
-            fillP(0xFF111827.toInt(), al); cv.drawRoundRect(-phW, -phH, phW, phH, 6f, 6f, p)
-            if (lit > 0f) {
-                p.shader = LinearGradient(-phW, -phH, phW, phH, Pal.IND, Pal.CY, Shader.TileMode.CLAMP)
-                p.alpha = (lit * al).toInt(); cv.drawRoundRect(-phW * 0.8f, -phH * 0.85f, phW * 0.8f, phH * 0.85f, 4f, 4f, p); p.shader = null
-            }
-            p.style = Paint.Style.STROKE; p.strokeWidth = 3f; p.color = Pal.CY; p.alpha = al
-            cv.drawRoundRect(-phW, -phH, phW, phH, 6f, 6f, p)
-            cv.restore()
-        }
-
-        // ── l'homme (s'efface en douceur après le lancer) ──
-        run {
-            fillP(Pal.ink, 38); oval(cv, x, feetY + 0.012f * H, 0.17f * H, 0.03f * H)
-            // jambes : cuisse + tibia, genou qui se plie pendant le pas, chaussures
-            for (sd in intArrayOf(-1, 1)) {
-                val hx = x + sd * 0.055f * H * (0.25f + 0.75f * turn)
-                val th = sd * sn(ph) * 0.55f * sw + sd * 0.025f * turn
-                val flex = 0.9f * Math.max(0f, sd * cs(ph)) * sw
-                val kx = hx + 0.21f * H * sn(th); val ky = hipY + 0.21f * H * cs(th)
-                val sh = th - flex
-                val fx = kx + 0.21f * H * sn(sh); val fy = ky + 0.21f * H * cs(sh)
-                line(cv, hx, hipY, kx, ky, 0.088f * H, pants); line(cv, kx, ky, fx, fy, 0.076f * H, pants)
-                val off = 0.03f * H * sw
-                fillP(0xFF111827.toInt()); cv.drawRoundRect(fx - 0.05f * H + off, fy - 0.012f * H, fx + 0.06f * H + off, fy + 0.03f * H, 9f, 9f, p)
-            }
-            // bras gauche (derrière le corps)
-            line(cv, lx0, shY, eLx, eLy, 0.07f * H, suit); line(cv, eLx, eLy, hLx, hLy, 0.062f * H, suit)
-            fillP(skin); cv.drawCircle(hLx, hLy, 0.032f * H, p)
-            // torse, chemise, cravate, revers, pochette
-            val tw = 0.135f * H * bw
-            fillP(suit); cv.drawRoundRect(bx - tw, topY, bx + tw, hipY + 0.02f * H, 0.06f * H, 0.06f * H, p)
-            if (turn > 0.5f) {
-                val ca = ((turn - 0.5f) * 2f * 255).toInt()
-                val v = Path().apply { moveTo(bx - 0.05f * H, topY); lineTo(bx + 0.05f * H, topY); lineTo(bx, topY + 0.12f * H); close() }
-                fillP(Color.WHITE, ca); cv.drawPath(v, p)
-                val tie = Path().apply { moveTo(bx - 0.013f * H, topY + 0.02f * H); lineTo(bx + 0.013f * H, topY + 0.02f * H); lineTo(bx + 0.02f * H, topY + 0.16f * H); lineTo(bx, topY + 0.2f * H); lineTo(bx - 0.02f * H, topY + 0.16f * H); close() }
-                fillP(Pal.CY, ca); cv.drawPath(tie, p)
-                line(cv, bx - 0.05f * H, topY, bx - 0.012f * H, topY + 0.22f * H, 0.012f * H, suitDk, ca)
-                line(cv, bx + 0.05f * H, topY, bx + 0.012f * H, topY + 0.22f * H, 0.012f * H, suitDk, ca)
-                fillP(0xFFE0F2FE.toInt(), ca); cv.drawRoundRect(bx - 0.095f * H, topY + 0.12f * H, bx - 0.055f * H, topY + 0.134f * H, 3f, 3f, p)
-                fillP(suitDk, ca); cv.drawCircle(bx, topY + 0.27f * H, 0.008f * H, p); cv.drawCircle(bx, topY + 0.31f * H, 0.008f * H, p)
-            }
-            // cou, tête, cheveux, oreille
-            val hy = topY - 0.078f * H - bob * 0.5f; val hr = 0.085f * H
-            val hx0 = bx + 0.01f * H * sw
-            fillP(skin); cv.drawRect(hx0 - 0.022f * H, hy + hr * 0.7f, hx0 + 0.022f * H, topY + 0.02f * H, p)
-            fillP(skin); cv.drawCircle(hx0, hy, hr, p)
-            fillP(0xFFE0B08A.toInt(), (sw * 255).toInt()); cv.drawCircle(hx0 - 0.012f * H, hy + 0.012f * H, 0.018f * H, p)
-            fillP(0xFFE0B08A.toInt(), (turn * 255).toInt()); cv.drawCircle(hx0 - hr, hy + 0.01f * H, 0.016f * H, p); cv.drawCircle(hx0 + hr, hy + 0.01f * H, 0.016f * H, p)
-            fillP(hair); cv.drawArc(RectF(hx0 - hr, hy - hr, hx0 + hr, hy + hr), 180f, 180f, true, p)
-            oval(cv, hx0 - 0.04f * H * sw, hy - 0.012f * H, 0.052f * H, 0.062f * H)
-            // visage : de profil pendant la marche, de face ensuite, yeux qui suivent le téléphone
-            val fOff = 0.045f * H * sw; val fy = ly * 0.02f * H
-            val ey = hy + 0.008f * H + fy; val er = 0.019f * H
-            val np = Path().apply { moveTo(hx0 + hr - 0.004f * H, hy + 0.01f * H); lineTo(hx0 + hr + 0.022f * H, hy + 0.04f * H); lineTo(hx0 + hr - 0.004f * H, hy + 0.045f * H); close() }
-            fillP(skin, (sw * 255).toInt()); cv.drawPath(np, p)
-            for (sd in intArrayOf(-1, 1)) {
-                val ea = if (sd == 1) 255 else (turn * 255).toInt()
-                val ex = hx0 + fOff + sd * 0.032f * H * turn
-                fillP(Color.WHITE, ea); oval(cv, ex, ey, er, Math.max(er * eyeOpen, 0.002f * H))
-                if (eyeOpen > 0.3f) { fillP(hair, ea); oval(cv, ex + 0.004f * H * turn, ey + ly * 0.007f * H, 0.009f * H, 0.009f * H * eyeOpen) }
-                line(cv, ex - 0.02f * H, ey - 0.032f * H + ly * 0.008f * H, ex + 0.02f * H, ey - 0.034f * H + ly * 0.012f * H, 0.008f * H, hair, ea)
-            }
-            p.style = Paint.Style.STROKE; p.strokeWidth = 0.007f * H; p.color = 0xFF92400E.toInt(); p.alpha = 255; p.strokeCap = Paint.Cap.ROUND
-            cv.drawArc(RectF(hx0 + fOff - 0.025f * H, hy + 0.03f * H + fy, hx0 + fOff + 0.025f * H, hy + 0.06f * H + fy), 20f, 140f, false, p)
-            // bras droit (au-dessus du torse) + téléphone en main
-            line(cv, rx0, shY, eRx, eRy, 0.07f * H, suit); line(cv, eRx, eRy, hRx, hRy, 0.062f * H, suit)
-            fillP(skin); cv.drawCircle(hRx, hRy, 0.032f * H, p)
-            if (u >= 0.54f && u < 0.715f) phone(hRx, hRy - 0.045f * H, 8f, 1f, (seg(u, 0.54f, 0.57f) * 255).toInt(), seg(u, 0.58f, 0.64f))
-        }
-
-        // ── le téléphone vole puis devient le logo ──
-        val k = seg(u, 0.715f, 0.89f); var m = 0f
-        if (u >= 0.715f) {
-            val ex = rx0 + seg1 * sn(2.6f); val ey2 = shY + seg1 * cs(2.6f)
-            val sx = ex + seg1 * sn(2.9f); val sy = ey2 + seg1 * cs(2.9f) - 0.04f * H
-            val e = ease(k)
-            val px = lerp(sx, cx, e); val py = lerp(sy, logoY, 1f - (1f - k) * (1f - k)) - sn(k * 3.1416f) * 0.22f * H
-            m = seg(k, 0.7f, 1f)
-            if (m < 1f) phone(px, py, 720f * (1f - e), lerp(1f, logoR * 1.15f / phH, e), ((1f - m) * 255).toInt(), 1f - m)
-        }
-        if (m > 0f) {
-            val e = ease(m); val r = logoR * e
-            p.style = Paint.Style.FILL; p.shader = LinearGradient(cx - r, logoY - r, cx + r, logoY + r, Pal.IND, Pal.CY, Shader.TileMode.CLAMP)
-            p.alpha = 255; cv.drawCircle(cx, logoY, r, p); p.shader = null
-            p.style = Paint.Style.STROKE; p.strokeWidth = 6f; p.color = Color.WHITE; p.alpha = 255
-            cv.drawRoundRect(cx - r * .32f, logoY - r * .55f, cx + r * .32f, logoY + r * .55f, 10f, 10f, p)
-        }
+        // ondes qui partent du point cyan
+        p.style = Paint.Style.STROKE; p.strokeWidth = 1.4f; p.color = Pal.CY
         for (i in 0..2) {
-            val rk = seg(u, 0.86f + i * 0.03f, 0.99f + i * 0.03f)
-            if (rk > 0f && rk < 1f) {
-                p.style = Paint.Style.STROKE; p.shader = null; p.strokeWidth = 4f; p.color = Pal.CY; p.alpha = ((1f - rk) * 150).toInt()
-                cv.drawCircle(cx, logoY, logoR * (1f + rk * 2.6f), p)
+            val k = ph(0.78f + i * 0.06f, 1f)
+            if (k > 0f && k < 1f) {
+                p.alpha = ((1f - k) * 150).toInt()
+                canvas.drawCircle(72.4f, 30.8f, 6f + 64f * easeOut(k), p)
             }
         }
-        val ta = seg(u, 0.89f, 0.96f)
-        p.style = Paint.Style.FILL; p.shader = null; p.typeface = Typeface.DEFAULT_BOLD; p.textAlign = Paint.Align.CENTER
-        p.textSize = context.dp(34).toFloat(); p.color = Pal.ink; p.alpha = (ta * 255).toInt()
-        cv.drawText("Tempo", cx, logoY + logoR + context.dp(52) + (1f - ta) * context.dp(14), p)
+
+        // le « t » se trace d'un trait : pied courbe puis barre
+        trace(canvas, stemM, easeOut(ph(0.04f, 0.34f)), 12.8f, ink)
+        trace(canvas, barM, easeOut(ph(0.30f, 0.46f)), 11.2f, ink)
+
+        // les lettres e, m, p, o se tracent à la suite, presque en même temps
+        trace(canvas, eM, easeOut(phW(0.62f, 0.74f)), 11f, ink)
+        trace(canvas, mM, easeOut(phW(0.66f, 0.80f)), 11f, ink)
+        trace(canvas, pM, easeOut(phW(0.70f, 0.84f)), 11f, ink)
+        trace(canvas, oM, easeOut(phW(0.74f, 0.88f)), 11f, ink)
+
+        // le point cyan rebondit trois fois en avançant, puis saute sur le « t »
+        if (t >= 0.38f) {
+            val grow = ph(0.38f, 0.41f)
+            val x: Float; val y: Float; val sq: Float
+            if (t < 0.64f) {
+                val a0: Float; val a1: Float; val h: Float
+                if (t < 0.49f) { a0 = 0.38f; a1 = 0.49f; h = 34f }
+                else if (t < 0.58f) { a0 = 0.49f; a1 = 0.58f; h = 18f }
+                else { a0 = 0.58f; a1 = 0.64f; h = 8f }
+                val v = ph(a0, a1)
+                x = 12f + 54f * ph(0.38f, 0.64f)
+                y = 94f - h * 4f * v * (1f - v)
+                sq = maxOf(0f, 1f - minOf(v, 1f - v) / 0.15f)
+            } else if (t < 0.78f) {
+                val v = ph(0.64f, 0.78f)
+                x = 66f + 6.4f * v
+                y = 94f - 63.2f * v - 88f * v * (1f - v)
+                sq = maxOf(0f, 1f - v / 0.15f)
+            } else {
+                x = 72.4f; y = 30.8f
+                sq = Math.sin(Math.PI * ph(0.78f, 0.88f).toDouble()).toFloat()
+            }
+            val rx = 5.6f * grow * (1f + 0.25f * sq)
+            val ry = 5.6f * grow * (1f - 0.3f * sq)
+            val cyc = y + 5.6f * grow - ry
+            p.style = Paint.Style.FILL; p.color = Pal.CY
+            canvas.drawOval(x - rx, cyc - ry, x + rx, cyc + ry, p)
+        }
+        canvas.restore()
     }
 
     override fun onDetachedFromWindow() { anim.cancel(); super.onDetachedFromWindow() }
