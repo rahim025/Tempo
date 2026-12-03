@@ -97,7 +97,8 @@ object Transfer {
     }
     private fun say(s: String) = onMessage?.invoke(s)
 
-    fun receive() {
+    /** Celui qui ENVOIE se rend visible et affiche son code QR : l'autre téléphone le scanne. */
+    fun advertise() {
         client.stopDiscovery(); found.clear()
         if (mode != 1 || pairCode == null) pairCode = Qr.newCode()
         val o = AdvertisingOptions.Builder().setStrategy(strategy).build()
