@@ -399,6 +399,9 @@ class FxSlider(c: Context) : View(c) {
         }
     var onStart: (() -> Unit)? = null
     var onStop: ((Int) -> Unit)? = null
+    var onMove: ((Int) -> Unit)? = null
+    /** Couleur de la piste (par défaut celle du thème) : utile sur fond sombre comme la vidéo. */
+    var trackColor: Int? = null
 
     private var x = 0f; private var vel = 0f; private var targetX = 0f
     private var dragging = false
@@ -417,6 +420,7 @@ class FxSlider(c: Context) : View(c) {
         p = (f * max).toInt(); targetX = xFor(f)
         if (Store.turbo) x = targetX
         invalidate()
+        onMove?.invoke(p)
     }
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
@@ -436,7 +440,7 @@ class FxSlider(c: Context) : View(c) {
         val w = width.toFloat(); val cy = height / 2f
         val th = context.dp(6).toFloat()
         rect.set(pad, cy - th / 2f, w - pad, cy + th / 2f)
-        paint.shader = null; paint.color = Pal.track
+        paint.shader = null; paint.color = trackColor ?: Pal.track
         canvas.drawRoundRect(rect, th, th, paint)
         if (x > pad) {
             rect.set(pad, cy - th / 2f, x, cy + th / 2f)

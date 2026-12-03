@@ -161,7 +161,7 @@ fun fmtTime(ms: Int): String { val s = ms / 1000; return "%d:%02d".format(s / 60
 class PlayerActivity : AppCompatActivity() {
     private lateinit var vv: VideoView
     private lateinit var controls: FrameLayout
-    private lateinit var seek: SeekBar
+    private lateinit var seek: FxSlider
     private lateinit var cur: TextView
     private lateinit var tot: TextView
     private lateinit var play: GlyphBtn
@@ -211,20 +211,16 @@ class PlayerActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(40), dp(18), dp(22))
             background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xDD000000.toInt(), 0))
         }
-        seek = SeekBar(this).apply {
-            progressTintList = ColorStateList.valueOf(Pal.CY)
-            thumbTintList = ColorStateList.valueOf(Pal.IND)
-            progressBackgroundTintList = ColorStateList.valueOf(0x66FFFFFF)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(s: SeekBar, p: Int, user: Boolean) { if (user) cur.text = fmtTime(p) }
-                override fun onStartTrackingTouch(s: SeekBar) { dragging = true; h.removeCallbacks(hide) }
-                override fun onStopTrackingTouch(s: SeekBar) { dragging = false; vv.seekTo(s.progress); schedule() }
-            })
+        seek = FxSlider(this).apply {
+            trackColor = 0x66FFFFFF
+            onStart = { dragging = true; h.removeCallbacks(hide) }
+            onMove = { v -> cur.text = fmtTime(v) }
+            onStop = { v -> dragging = false; vv.seekTo(v); schedule() }
         }
         cur = label("0:00", 12f, Color.WHITE); tot = label("0:00", 12f, Color.WHITE)
         val times = LinearLayout(this).apply { setPadding(dp(4), 0, dp(4), 0) }
         times.addView(cur, LinearLayout.LayoutParams(0, -2, 1f)); times.addView(tot)
-        bottom.addView(seek); bottom.addView(times)
+        bottom.addView(seek, LinearLayout.LayoutParams(-1, dp(34))); bottom.addView(times)
         val row = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0) }
         row.addView(GlyphBtn(this, 6, false, Color.WHITE).apply { setOnClickListener { jump(-10000) } }, LinearLayout.LayoutParams(dp(56), dp(56)))
         play = GlyphBtn(this, 2, true).apply { setOnClickListener { toggle() } }
