@@ -1,1 +1,17 @@
-
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Chaque utilisateur ne voit que son propre compte.
+    // Le palier ("plan") ne peut PAS être modifié depuis l'appli : toi seul le changes dans la console.
+    match /users/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow create: if request.auth != null && request.auth.uid == uid
+                    && request.resource.data.plan == 1073741824;
+      allow update: if request.auth != null && request.auth.uid == uid
+                    && request.resource.data.plan == resource.data.plan;
+    }
+    match /users/{uid}/files/{fileId} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+    }
+  }
+}
