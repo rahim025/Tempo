@@ -180,7 +180,8 @@ object Avatars {
     /** Nom envoyé aux autres : « 3|Rahim ». */
     fun wire(): String = "${Store.avatar}|${Store.deviceName}"
     /** Nom reçu → « 🦁  Rahim » (anciens appareils sans avatar : 📱). */
-    fun display(raw: String): String {
+    fun display(raw0: String): String {
+        val raw = raw0.replace(Regex("~[A-Z0-9]{8}\$"), "")
         val m = Regex("^(\\d{1,2})\\|(.*)$").find(raw)
         return if (m != null) "${emojis[m.groupValues[1].toInt() % emojis.size]}  ${m.groupValues[2]}" else "📱  $raw"
     }

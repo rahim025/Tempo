@@ -33,6 +33,9 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.gms.nearby.connection.ConnectionInfo
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -127,7 +130,7 @@ class MainActivity : AppCompatActivity() {
         val frame = FrameLayout(this).apply { setBackgroundColor(Pal.bg) }
         frame.addView(root, FrameLayout.LayoutParams(-1, -1))
         // Écran de lancement animé (le « t » se trace, le point cyan jaillit, des ondes partent) : une fois par ouverture de l'appli
-        if (savedInstanceState == null) {
+        if (savedInstanceState == null && !Store.turbo) {
             var gone = false
             var splash: SplashView? = null
             splash = SplashView(this) {
@@ -231,7 +234,7 @@ class MainActivity : AppCompatActivity() {
         while (box.childCount > 1) { box.getChildAt(0).animate().cancel(); box.removeViewAt(0) }
         val old = box.getChildAt(0)
         box.addView(v)
-        val style = Store.transition
+        val style = if (Store.turbo) 3 else Store.transition
         if (!animate || old == null || style == 3) {
             if (old != null) box.removeView(old)
             return
@@ -331,6 +334,32 @@ class MainActivity : AppCompatActivity() {
         selText.text = "$n sélectionné(s) · ${fmt(Sel.total())}"
     }
 
+    private var qrCode: String? = null
+    private var qrBmp: android.graphics.Bitmap? = null
+    private fun qrBitmap(code: String): android.graphics.Bitmap {
+        if (qrCode != code || qrBmp == null) { qrBmp = Qr.bitmap(Qr.payload(code), 640); qrCode = code }
+        return qrBmp!!
+    }
+
+    /** Scanne le QR affiché par l'autre téléphone, puis se connecte et envoie sans rien demander de plus. */
+    private fun scanQr() {
+        withPerms(Transfer.perms()) {
+            val opts = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
+            GmsBarcodeScanning.getClient(this, opts).startScan()
+                .addOnSuccessListener { b ->
+                    val code = Qr.parse(b.rawValue)
+                    if (code == null) toast("Ce n'est pas un code Tempo")
+                    else {
+                        Transfer.search(code)
+                        if (Sel.items.isNotEmpty()) { Transfer.send(Sel.items.values.toList()); Sel.items.clear() }
+                        show(0)
+                        toast("Connexion en cours…")
+                    }
+                }
+                .addOnFailureListener { toast("Scan impossible : ${it.message}") }
+        }
+    }
+
     private fun sendSelection() {
         if (Sel.items.isEmpty()) { toast("Choisis d'abord des fichiers"); show(1); return }
         withPerms(Transfer.perms()) {
@@ -362,12 +391,19 @@ class MainActivity : AppCompatActivity() {
         val col = screen("Tempo")
         val status = label("", 14f, Pal.mut)
         col.addView(status)
+        // pastille « TURBO » : même dégradé indigo → cyan que les boutons
+        val chip = label("TURBO", 11f, android.graphics.Color.WHITE, true).apply {
+            setPadding(dp(12), dp(4), dp(12), dp(4)); visibility = View.GONE
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Pal.IND, Pal.CY)).apply { cornerRadius = dp(14).toFloat() }
+        }
+        col.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) })
         val pulse = PulseView(this)
         col.addView(pulse, LinearLayout.LayoutParams(-1, dp(220)))
         val btns = LinearLayout(this)
         btns.addView(pill("ENVOYER", true) { sendSelection() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
         btns.addView(pill("RECEVOIR", false) { withPerms(Transfer.perms()) { Transfer.receive() } }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(8) })
         col.addView(btns)
+        col.addView(pill("SCANNER UN QR", false) { scanQr() }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
         val selInfo = label("", 13f, Pal.mut).apply { gravity = Gravity.CENTER; setPadding(0, dp(10), 0, 0) }
         col.addView(selInfo)
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -380,16 +416,37 @@ class MainActivity : AppCompatActivity() {
                 t.mode == 2 -> "Recherche d'appareils…"
                 else -> "Prêt · choisis des fichiers puis Envoyer, ou Recevoir"
             }
-            pulse.active = t.mode != 0
+            chip.visibility = if (Store.turbo) View.VISIBLE else View.GONE
+            pulse.active = t.mode != 0 && !Store.turbo
             selInfo.text = if (Sel.items.isEmpty()) "" else "${Sel.items.size} fichier(s) prêt(s) à envoyer · ${fmt(Sel.total())}"
             list.removeAllViews()
+            val pc = t.pairCode
+            if (t.mode == 1 && t.connected.isEmpty() && pc != null) {
+                val qc = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+                    setPadding(dp(18), dp(16), dp(18), dp(16))
+                    background = round(Pal.card, dp(20).toFloat(), dp(1), if (Pal.dark) 0xFF232B4D.toInt() else 0xFFDDE2F3.toInt())
+                }
+                qc.addView(label("Code QR de connexion", 16f, bold = true))
+                qc.addView(View(this@MainActivity).apply {
+                    background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Pal.IND, Pal.CY)).apply { cornerRadius = dp(2).toFloat() }
+                }, LinearLayout.LayoutParams(dp(40), dp(4)).apply { topMargin = dp(6) })
+                qc.addView(label("Sur l'autre téléphone, appuie sur Scanner un QR et vise ce code.", 13f, Pal.mut).apply { gravity = Gravity.CENTER; setPadding(0, dp(10), 0, dp(14)) })
+                val img = ImageView(this@MainActivity).apply {
+                    setImageBitmap(qrBitmap(pc))
+                    background = round(android.graphics.Color.WHITE, dp(18).toFloat())
+                    setPadding(dp(12), dp(12), dp(12), dp(12))
+                }
+                qc.addView(img, LinearLayout.LayoutParams(dp(232), dp(232)))
+                list.addView(qc, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
+            }
             if (t.found.isEmpty() && t.active.isEmpty() && t.queue.isEmpty() && t.mode == 0 && t.connected.isEmpty()) {
                 val g = LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(16), dp(18), dp(16))
                     background = round(Pal.card, dp(20).toFloat(), dp(1), if (Pal.dark) 0xFF232B4D.toInt() else 0xFFDDE2F3.toInt())
                 }
                 g.addView(label("Comment ça marche", 16f, bold = true))
-                listOf("1  Choisis tes fichiers dans l'onglet Fichiers", "2  Appuie sur Envoyer sur ce téléphone", "3  Appuie sur Recevoir sur l'autre", "4  Les fichiers reçus vont dans Téléchargements/Tempo")
+                listOf("1  Choisis tes fichiers dans l'onglet Fichiers", "2  Appuie sur Envoyer sur ce téléphone", "3  Appuie sur Recevoir sur l'autre, puis scanne son QR", "4  Les fichiers reçus vont dans Téléchargements/Tempo")
                     .forEach { g.addView(label(it, 14f, Pal.mut).apply { setPadding(0, dp(8), 0, 0) }) }
                 list.addView(g, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(20) })
             }
@@ -410,7 +467,7 @@ class MainActivity : AppCompatActivity() {
                         orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(10), dp(14), dp(12)); background = round(Pal.card, dp(14).toFloat())
                     }
                     card.addView(label((if (a.sent) "↑ " else "↓ ") + a.name, 14f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
-                    val st = when { a.failed -> "Échec"; a.ok -> "Terminé · ${fmt(a.total)} · %.1f Mo/s en moyenne".format(a.avg / 1048576); else -> "${a.pct}% · ${fmt(a.done)} / ${fmt(a.total)} · %.1f Mo/s".format(a.speed / 1048576) }
+                    val st = when { a.failed -> "Échec"; a.ok -> "Terminé · ${fmt(a.total)} · " + "%.1f".format(a.avg / 1048576) + " Mo/s en moyenne"; else -> "${a.pct}% · ${fmt(a.done)} / ${fmt(a.total)} · " + "%.1f".format(a.speed / 1048576) + " Mo/s" }
                     card.addView(label(st, 12f, if (a.failed) 0xFFF87171.toInt() else Pal.mut))
                     card.addView(ProgressBar(this@MainActivity, null, android.R.attr.progressBarStyleHorizontal).apply {
                         max = 100; progress = a.pct
@@ -845,8 +902,12 @@ class MainActivity : AppCompatActivity() {
             isChecked = Store.fastMode
             setOnCheckedChangeListener { _, v -> Store.fastMode = v; Transfer.stopAll(); toast(if (v) "Mode 1 téléphone (rapide)" else "Mode groupe") }
         }, null))
+        col.addView(setRow("Mode turbo", "Tout va plus vite : connexion directe 1 téléphone, écran allégé (sans animations), enregistrement accéléré. À activer sur les DEUX téléphones.", SwitchCompat(this).apply {
+            isChecked = Store.turbo
+            setOnCheckedChangeListener { _, v -> Store.turbo = v; Transfer.stopAll(); toast(if (v) "Mode turbo activé" else "Mode turbo désactivé"); show(3) }
+        }, null))
         val tnames = listOf("Glissement", "Zoom et fondu", "Cascade", "Aucune")
-        col.addView(setRow("Animation des onglets", tnames[Store.transition], null) {
+        col.addView(setRow("Animation des onglets", if (Store.turbo) "Désactivée (mode turbo)" else tnames[Store.transition], null) {
             var dlg: android.app.Dialog? = null
             val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             tnames.forEachIndexed { i, n ->
@@ -863,8 +924,8 @@ class MainActivity : AppCompatActivity() {
         col.addView(setRow("Effacer l'historique", "Les fichiers reçus restent dans Téléchargements/Tempo", null) {
             styledDialog("Effacer l'historique ?", "Les fichiers déjà reçus restent dans Téléchargements/Tempo.", ok = "Effacer") { Store.clear(); toast("Historique effacé") }.show()
         })
-        col.addView(setRow("Rechercher une mise à jour", "Version installée : 0.2.1", null) { Updater.check(this, true) })
-        col.addView(setRow("À propos", "Tempo 0.2.1 · transfert Nearby (Wi-Fi Direct / hotspot / Bluetooth) · sans publicité", null, null))
+        col.addView(setRow("Rechercher une mise à jour", "Version installée : 0.3.0", null) { Updater.check(this, true) })
+        col.addView(setRow("À propos", "Tempo 0.3.0 · transfert Nearby (Wi-Fi Direct / hotspot / Bluetooth) · sans publicité", null, null))
         return ScrollView(this).apply { addView(col) }
     }
 }

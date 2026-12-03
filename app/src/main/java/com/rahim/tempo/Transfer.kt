@@ -40,7 +40,7 @@ class Active(val name: String, val total: Long, val sent: Boolean, val peer: Str
 
 object Transfer {
     private const val SERVICE = "com.rahim.tempo"
-    private val strategy get() = if (Store.fastMode) Strategy.P2P_POINT_TO_POINT else Strategy.P2P_CLUSTER
+    private val strategy get() = if (Store.fastMode || Store.turbo) Strategy.P2P_POINT_TO_POINT else Strategy.P2P_CLUSTER
     private lateinit var app: Context
     private lateinit var client: ConnectionsClient
     private val main = Handler(Looper.getMainLooper())
@@ -56,6 +56,11 @@ object Transfer {
 
     /** 0 inactif, 1 visible (je reçois), 2 recherche (j'envoie) */
     var mode = 0
+    /** Code QR affiché par le téléphone qui reçoit. */
+    var pairCode: String? = null
+    /** Code scanné par le téléphone qui envoie. */
+    private var scanCode: String? = null
+    private val tried = HashSet<String>()
     var onChange: (() -> Unit)? = null
     var onMessage: ((String) -> Unit)? = null
     var onAuth: ((String, ConnectionInfo) -> Unit)? = null
@@ -88,14 +93,15 @@ object Transfer {
         main.postDelayed({
             changePending = false
             try { onChange?.invoke() } catch (e: Throwable) { onMessage?.invoke("Erreur d'affichage : ${e.message}") }
-        }, 150)
+        }, if (Store.turbo) 400L else 150L)
     }
     private fun say(s: String) = onMessage?.invoke(s)
 
     fun receive() {
         client.stopDiscovery(); found.clear()
+        if (mode != 1 || pairCode == null) pairCode = Qr.newCode()
         val o = AdvertisingOptions.Builder().setStrategy(strategy).build()
-        client.startAdvertising(Avatars.wire(), SERVICE, connectionCb, o)
+        client.startAdvertising(Avatars.wire() + "~" + Qr.tag(pairCode!!), SERVICE, connectionCb, o)
             .addOnSuccessListener { mode = 1; changed() }
             .addOnFailureListener {
                 if (it.message?.contains("ALREADY_ADVERTISING") == true) { mode = 1 } else { mode = 0; fail(it) }
@@ -103,7 +109,8 @@ object Transfer {
             }
     }
 
-    fun search() {
+    fun search(code: String? = null) {
+        scanCode = code; tried.clear()
         client.stopAdvertising(); found.clear()
         val o = DiscoveryOptions.Builder().setStrategy(strategy).build()
         client.startDiscovery(SERVICE, discoveryCb, o)
@@ -115,7 +122,7 @@ object Transfer {
     }
 
     fun connect(id: String) {
-        client.requestConnection(Avatars.wire(), id, connectionCb)
+        client.requestConnection(Avatars.wire() + (scanCode?.let { "~$it" } ?: ""), id, connectionCb)
             .addOnFailureListener { say("Connexion impossible : ${it.message}") }
     }
 
@@ -130,6 +137,7 @@ object Transfer {
     fun stopAll() {
         client.stopAllEndpoints(); client.stopAdvertising(); client.stopDiscovery()
         connected.clear(); found.clear(); queue.clear(); incoming.clear(); finished.clear(); mode = 0
+        pairCode = null; scanCode = null; tried.clear()
         changed()
     }
 
@@ -158,15 +166,27 @@ object Transfer {
 
     private val discoveryCb = object : EndpointDiscoveryCallback() {
         override fun onEndpointFound(id: String, info: DiscoveredEndpointInfo) {
-            try { found[id] = Avatars.display(info.endpointName); changed() } catch (e: Throwable) { say("Erreur : ${e.message}") }
+            try {
+                found[id] = Avatars.display(info.endpointName)
+                val sc = scanCode
+                if (sc != null && info.endpointName.endsWith("~" + Qr.tag(sc)) && tried.add(id)) connect(id)
+                changed()
+            } catch (e: Throwable) { say("Erreur : ${e.message}") }
         }
         override fun onEndpointLost(id: String) { found.remove(id); changed() }
+    }
+
+    /** Connexion venue du code QR : le code a déjà prouvé que c'est le bon téléphone, pas besoin de confirmer. */
+    private fun trusted(name: String): Boolean {
+        val sc = scanCode; val pc = pairCode
+        return (sc != null && name.endsWith("~" + Qr.tag(sc))) || (pc != null && name.endsWith("~$pc"))
     }
 
     private val connectionCb = object : ConnectionLifecycleCallback() {
         override fun onConnectionInitiated(id: String, info: ConnectionInfo) {
             try {
                 pendingNames[id] = Avatars.display(info.endpointName)
+                if (trusted(info.endpointName)) { accept(id); return }
                 if (onAuth != null) onAuth?.invoke(id, info) else pendingAuth.add(id to info)
             } catch (e: Throwable) { say("Erreur de connexion : ${e.message}") }
         }
@@ -177,6 +197,7 @@ object Transfer {
                 connected[id] = pendingNames[id] ?: id
                 found.remove(id)
                 if (mode == 2) client.stopDiscovery()
+                scanCode = null; tried.clear()
                 say("Connecté à ${connected[id]}")
                 val q = queue.toList(); queue.clear()
                 q.forEach { sendItem(it) }
@@ -259,7 +280,7 @@ object Transfer {
             put(MediaStore.Downloads.IS_PENDING, 1)
         }
         val dest = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IOException("Création impossible")
-        cr.openInputStream(src)?.use { i -> cr.openOutputStream(dest)?.use { o -> i.copyTo(o, 1 shl 20) } }
+        cr.openInputStream(src)?.use { i -> cr.openOutputStream(dest)?.use { o -> i.copyTo(o, if (Store.turbo) 4 shl 20 else 1 shl 20) } }
         cr.update(dest, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
         return dest
     }

@@ -51,6 +51,9 @@ object Store {
     var fastMode: Boolean
         get() = sp.getBoolean("fast", true)
         set(v) { sp.edit().putBoolean("fast", v).apply() }
+    var turbo: Boolean
+        get() = sp.getBoolean("turbo", false)
+        set(v) { sp.edit().putBoolean("turbo", v).apply() }
     var avatar: Int
         get() = sp.getInt("avatar", 0).coerceIn(0, 11)
         set(v) { sp.edit().putInt("avatar", v).apply() }
