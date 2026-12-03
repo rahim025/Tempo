@@ -116,3 +116,88 @@ class BurstView(c: Context, private val cx: Float, private val cy: Float, privat
         }
     }
 }
+
+/** Mémoire courte des barres de progression (les écrans sont reconstruits à chaque mise à jour). */
+object FxMemo {
+    val lastPct = java.util.WeakHashMap<Any, Float>()
+    val celebrated: MutableSet<Any> = java.util.Collections.newSetFromMap(java.util.WeakHashMap<Any, Boolean>())
+}
+
+/**
+ * Barre de progression « sakuga » : un nuage d'orage roule sur le bord avant, des cailloux décollent derrière lui ;
+ * à 100 %, une explosion part de la barre. En mode turbo : simple barre dégradée, sans animation.
+ */
+class SakugaProgress(c: Context, private val key: Any, private val target: Int, private val finished: Boolean, private val endTime: Long = 0L) : View(c) {
+    private var shown = FxMemo.lastPct[key] ?: 0f
+    private var phase = 0f
+    private var fillAnim: ValueAnimator? = null
+    private var loop: ValueAnimator? = null
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = c.dp(1).toFloat() + 1f }
+    private val rect = android.graphics.RectF()
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        fillAnim = ValueAnimator.ofFloat(shown, target.toFloat()).apply {
+            duration = if (Store.turbo) 0 else 320
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { shown = it.animatedValue as Float; FxMemo.lastPct[key] = shown; invalidate() }
+            start()
+        }
+        if (!Store.turbo && target < 100) {
+            loop = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 900; repeatCount = ValueAnimator.INFINITE; interpolator = android.view.animation.LinearInterpolator()
+                addUpdateListener { phase = it.animatedValue as Float; invalidate() }
+                start()
+            }
+        }
+        if (finished && !Store.turbo && endTime > 0 && System.currentTimeMillis() - endTime < 3000 && FxMemo.celebrated.add(key)) {
+            postDelayed({ if (isAttachedToWindow) Fx.burst(this) }, 280)
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        fillAnim?.cancel(); loop?.cancel()
+        super.onDetachedFromWindow()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat(); val h = height.toFloat()
+        val bar = context.dp(10).toFloat()
+        val top = (h - bar) / 2f
+        rect.set(0f, top, w, top + bar)
+        fill.shader = null; fill.color = Pal.track
+        canvas.drawRoundRect(rect, bar, bar, fill)
+
+        val x = (w * (shown / 100f)).coerceIn(0f, w)
+        if (x > bar / 2f) {
+            rect.set(0f, top, x, top + bar)
+            fill.shader = android.graphics.LinearGradient(0f, 0f, w, 0f, Pal.IND, Pal.CY, android.graphics.Shader.TileMode.CLAMP)
+            canvas.drawRoundRect(rect, bar, bar, fill)
+            fill.shader = null
+        }
+        if (Store.turbo || shown <= 1f || shown >= 99.5f) return
+
+        val cy = h / 2f
+        val r = context.dp(7).toFloat()
+        // cailloux qui décollent derrière le nuage
+        fill.color = Pal.IND; fill.alpha = 200
+        for (k in 0 until 3) {
+            val u = (phase + k / 3f) % 1f
+            val px = x - r * 1.4f - u * context.dp(26)
+            if (px < 0f) continue
+            val py = top - u * context.dp(9) * sin(Math.PI * u).toFloat() * 1.4f
+            canvas.drawCircle(px, py, context.dp(2).toFloat() * (1f - u * 0.5f), fill)
+        }
+        fill.alpha = 255
+        // nuage : trois boules qui ballottent
+        val bob = sin(phase * 2.0 * Math.PI).toFloat() * context.dp(1)
+        fill.color = Color.WHITE; line.color = Pal.CY
+        val puffs = arrayOf(floatArrayOf(-0.9f, 0.25f, 0.8f), floatArrayOf(0f, -0.2f, 1f), floatArrayOf(0.9f, 0.2f, 0.75f))
+        for (p in puffs) {
+            val px = x + p[0] * r; val py = cy + p[1] * r + bob * (if (p[0] == 0f) -1 else 1)
+            canvas.drawCircle(px, py, r * p[2], fill); canvas.drawCircle(px, py, r * p[2], line)
+        }
+        for (p in puffs) canvas.drawCircle(x + p[0] * r, cy + p[1] * r + bob * (if (p[0] == 0f) -1 else 1), r * p[2] * 0.92f, fill.apply { alpha = 255 })
+    }
+}

@@ -272,7 +272,7 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+    private fun toast(s: String) = Fx.toast(this, s)
 
     private fun askAuth(id: String, info: ConnectionInfo) {
         val d = styledDialog("Connexion avec ${Avatars.display(info.endpointName)}",
@@ -571,10 +571,7 @@ class MainActivity : AppCompatActivity() {
                     card.addView(label((if (a.sent) "↑ " else "↓ ") + a.name, 14f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
                     val st = when { a.failed -> "Échec"; a.ok -> "Terminé · ${fmt(a.total)} · " + "%.1f".format(a.avg / 1048576) + " Mo/s en moyenne"; else -> "${a.pct}% · ${fmt(a.done)} / ${fmt(a.total)} · " + "%.1f".format(a.speed / 1048576) + " Mo/s" }
                     card.addView(label(st, 12f, if (a.failed) 0xFFF87171.toInt() else Pal.mut))
-                    card.addView(ProgressBar(this@MainActivity, null, android.R.attr.progressBarStyleHorizontal).apply {
-                        max = 100; progress = a.pct
-                        progressTintList = android.content.res.ColorStateList.valueOf(Pal.CY)
-                    })
+                    card.addView(SakugaProgress(this@MainActivity, a, a.pct, a.ok, a.end), LinearLayout.LayoutParams(-1, dp(26)))
                     list.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
                 }
             }
@@ -1048,18 +1045,18 @@ class MainActivity : AppCompatActivity() {
         col.addView(prof, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
         col.addView(setRow("Thème sombre", "", SwitchCompat(this).apply {
             isChecked = Pal.dark
-            setOnCheckedChangeListener { _, v -> Store.dark = v; AppCompatDelegate.setDefaultNightMode(if (v) AppCompatDelegate.MODE_NIGHT_YES else AppCompatDelegate.MODE_NIGHT_NO); recreate() }
+            setOnCheckedChangeListener { sw, v -> Fx.burst(sw, "pon"); Store.dark = v; AppCompatDelegate.setDefaultNightMode(if (v) AppCompatDelegate.MODE_NIGHT_YES else AppCompatDelegate.MODE_NIGHT_NO); recreate() }
         }, null))
         col.addView(setRow("Masquer les petites images", "Images de moins de 50 Ko", SwitchCompat(this).apply {
-            isChecked = Store.hideSmall; setOnCheckedChangeListener { _, v -> Store.hideSmall = v }
+            isChecked = Store.hideSmall; setOnCheckedChangeListener { sw, v -> Fx.burst(sw, "pon"); Store.hideSmall = v }
         }, null))
         col.addView(setRow("Vitesse max (1 téléphone)", "Débit maximal vers un seul appareil. Les DEUX téléphones doivent avoir le même réglage ; décoche pour le mode groupe.", SwitchCompat(this).apply {
             isChecked = Store.fastMode
-            setOnCheckedChangeListener { _, v -> Store.fastMode = v; Transfer.stopAll(); toast(if (v) "Mode 1 téléphone (rapide)" else "Mode groupe") }
+            setOnCheckedChangeListener { sw, v -> Fx.burst(sw, "pon"); Store.fastMode = v; Transfer.stopAll(); toast(if (v) "Mode 1 téléphone (rapide)" else "Mode groupe") }
         }, null))
         col.addView(setRow("Mode turbo", "Tout va plus vite : connexion directe 1 téléphone, écran allégé (sans animations), enregistrement accéléré. À activer sur les DEUX téléphones.", SwitchCompat(this).apply {
             isChecked = Store.turbo
-            setOnCheckedChangeListener { _, v -> Store.turbo = v; Transfer.stopAll(); toast(if (v) "Mode turbo activé 🔥" else "Mode turbo désactivé"); recreate() }
+            setOnCheckedChangeListener { sw, v -> Fx.burst(sw, "pon"); Store.turbo = v; Transfer.stopAll(); toast(if (v) "Mode turbo activé 🔥" else "Mode turbo désactivé"); recreate() }
         }, null))
         val tnames = listOf("Glissement", "Zoom et fondu", "Cascade", "Aucune")
         col.addView(setRow("Animation des onglets", if (Store.turbo) "Désactivée (mode turbo)" else tnames[Store.transition], null) {
