@@ -263,6 +263,8 @@ class TopTabs(c: Context, private val labels: List<String>, private val iconIds:
                     pressTo(i, 1f, OvershootInterpolator(3.2f), 320)
                     if (indexAt(ev.x) == i) {
                         performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        val e = edges(); val tw = e[i + 1] - e[i]
+                        Fx.burstAt(this, (e[i] + e[i + 1]) / 2f, height / 2f, tw * 0.55f, height * 0.5f, if (i != sel) "pon" else null, true, 0.6f)
                         if (i != sel) { setSelected(i); onSelect(i) } else playIcon(i)
                     }
                 }

@@ -361,6 +361,38 @@ class SplashView(c: Context, private val onDone: () -> Unit) : View(c) {
             }
         }
 
+        // 2b) ゴゴゴ : le lettrage tremble pendant le suspense, avant la chute
+        if (fw < 0.22f) {
+            val g = Fx.sfxBitmap(context, "gogo")
+            if (g != null) {
+                val ww = 60f; val hh = ww * g.height / g.width
+                val jx = Math.sin(fw * 160.0).toFloat() * 2f; val jy = Math.sin(fw * 210.0 + 1.0).toFloat() * 2f
+                sfxPaint.alpha = (if (fw < 0.16f) 255 else ((1f - ph(0.16f, 0.22f)) * 255).toInt()).coerceIn(0, 255)
+                canvas.save()
+                canvas.translate(124f + jx, 36f + jy); canvas.rotate(-6f)
+                dst.set(-ww / 2f, -hh / 2f, ww / 2f, hh / 2f)
+                canvas.drawBitmap(g, null, dst, sfxPaint)
+                canvas.restore()
+            }
+        }
+
+        // 2c) le point cyan atterrit : petite explosion et ポン
+        burst(canvas, 72.4f, 32f, 14f, 10f, ph(0.46f, 0.68f))
+        if (fw >= 0.47f) {
+            val pb = Fx.sfxBitmap(context, "pon")
+            if (pb != null) {
+                val sz = back(ph(0.47f, 0.55f))
+                val al = if (fw < 0.80f) 255 else ((1f - ph(0.80f, 0.92f)) * 255).toInt()
+                val ww = 52f; val hh = ww * pb.height / pb.width
+                sfxPaint.alpha = al.coerceIn(0, 255)
+                canvas.save()
+                canvas.translate(138f, 58f); canvas.rotate(8f); canvas.scale(sz, sz)
+                dst.set(-ww / 2f, -hh / 2f, ww / 2f, hh / 2f)
+                canvas.drawBitmap(pb, null, dst, sfxPaint)
+                canvas.restore()
+            }
+        }
+
         // 3) le point cyan tombe sur le « t » (écrasement au contact) et des ondes partent
         for (i in 0..2) {
             val k = ph(0.48f + i * 0.05f, 0.84f)

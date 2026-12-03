@@ -51,12 +51,18 @@ object Fx {
     fun burstAt(v: View, lx: Float, ly: Float, bw: Float, bh: Float, word: String? = null, spikes: Boolean = true, power: Float = 1f) {
         if (Store.turbo) return
         val act = v.context.activity() ?: return
-        val decor = act.window.decorView as? ViewGroup ?: return
-        val a = IntArray(2); val b = IntArray(2)
-        v.getLocationInWindow(a); decor.getLocationInWindow(b)
-        val bv = BurstView(act, (a[0] - b[0]) + lx, (a[1] - b[1]) + ly, bw, bh, word?.let { sfxBitmap(act, it) }, spikes, power)
-        decor.addView(bv, ViewGroup.LayoutParams(-1, -1))
-        bv.play { decor.removeView(bv) }
+        val actDecor = act.window.decorView as? ViewGroup ?: return
+        val own = v.rootView as? ViewGroup
+        val s = IntArray(2); v.getLocationOnScreen(s)
+        // 1) dans la fenêtre du bouton (boîte de dialogue incluse), 2) dans l'écran principal : si la boîte
+        // se ferme au clic, l'explosion reste visible juste après.
+        val targets = if (own != null && own !== actDecor) listOf(own, actDecor) else listOf(actDecor)
+        for (decor in targets) {
+            val d = IntArray(2); decor.getLocationOnScreen(d)
+            val bv = BurstView(act, (s[0] - d[0]) + lx, (s[1] - d[1]) + ly, bw, bh, word?.let { sfxBitmap(act, it) }, spikes, power)
+            decor.addView(bv, ViewGroup.LayoutParams(-1, -1))
+            bv.play { decor.removeView(bv) }
+        }
     }
 
     /** Case cochée : le rond saute en ressort et des éclats partent autour. */
