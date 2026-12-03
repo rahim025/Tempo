@@ -224,14 +224,14 @@ class SplashView(c: Context, private val onDone: () -> Unit) : View(c) {
     private var fw = 0f    // chronologie totale (0..1)
     private val stem = Path().apply { moveTo(54.8f, 30.8f); lineTo(54.8f, 64.4f); quadTo(54.8f, 78.8f, 69.2f, 78.8f) }
     private val bar = Path().apply { moveTo(37.2f, 43.6f); lineTo(74f, 43.6f) }
-    private val eP = Path().apply { moveTo(91.1f, 61.6f); lineTo(127.1f, 61.6f); arcTo(RectF(91.1f, 43.6f, 127.1f, 79.6f), 0f, -315f) }
+    private val eP = Path().apply { moveTo(91.1f, 61.6f); lineTo(127.1f, 61.6f); arcTo(RectF(91.1f, 43.6f, 127.1f, 79.6f), 0f, -180f); arcTo(RectF(91.1f, 43.6f, 127.1f, 79.6f), -180f, -135f) }
     private val mP = Path().apply {
         moveTo(144.1f, 79.6f); lineTo(144.1f, 61.6f); arcTo(RectF(144.1f, 43.6f, 166.1f, 79.6f), 180f, 180f)
         lineTo(166.1f, 79.6f); lineTo(166.1f, 61.6f); arcTo(RectF(166.1f, 43.6f, 188.1f, 79.6f), 180f, 180f)
         lineTo(188.1f, 79.6f)
     }
-    private val pP = Path().apply { moveTo(205.1f, 98f); lineTo(205.1f, 61.6f); arcTo(RectF(205.1f, 43.6f, 241.1f, 79.6f), 180f, 360f) }
-    private val oP = Path().apply { moveTo(258.1f, 61.6f); arcTo(RectF(258.1f, 43.6f, 294.1f, 79.6f), 180f, 360f) }
+    private val pP = Path().apply { moveTo(205.1f, 98f); lineTo(205.1f, 61.6f); arcTo(RectF(205.1f, 43.6f, 241.1f, 79.6f), 180f, 180f); arcTo(RectF(205.1f, 43.6f, 241.1f, 79.6f), 0f, 180f) }
+    private val oP = Path().apply { moveTo(258.1f, 61.6f); arcTo(RectF(258.1f, 43.6f, 294.1f, 79.6f), 180f, 180f); arcTo(RectF(258.1f, 43.6f, 294.1f, 79.6f), 0f, 180f) }
     private val stemM = PathMeasure(stem, false)
     private val barM = PathMeasure(bar, false)
     private val eM = PathMeasure(eP, false)
@@ -345,25 +345,25 @@ class WordmarkView(c: Context) : View(c) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
     private val stem = Path().apply { moveTo(54.8f, 30.8f); lineTo(54.8f, 64.4f); quadTo(54.8f, 78.8f, 69.2f, 78.8f) }
     private val bar = Path().apply { moveTo(37.2f, 43.6f); lineTo(74f, 43.6f) }
-    private val eP = Path().apply { moveTo(91.1f, 61.6f); lineTo(127.1f, 61.6f); arcTo(RectF(91.1f, 43.6f, 127.1f, 79.6f), 0f, -315f) }
+    private val eP = Path().apply { moveTo(91.1f, 61.6f); lineTo(127.1f, 61.6f); arcTo(RectF(91.1f, 43.6f, 127.1f, 79.6f), 0f, -180f); arcTo(RectF(91.1f, 43.6f, 127.1f, 79.6f), -180f, -135f) }
     private val mP = Path().apply {
         moveTo(144.1f, 79.6f); lineTo(144.1f, 61.6f); arcTo(RectF(144.1f, 43.6f, 166.1f, 79.6f), 180f, 180f)
         lineTo(166.1f, 79.6f); lineTo(166.1f, 61.6f); arcTo(RectF(166.1f, 43.6f, 188.1f, 79.6f), 180f, 180f)
         lineTo(188.1f, 79.6f)
     }
-    private val pP = Path().apply { moveTo(205.1f, 98f); lineTo(205.1f, 61.6f); arcTo(RectF(205.1f, 43.6f, 241.1f, 79.6f), 180f, 360f) }
-    private val oP = Path().apply { moveTo(258.1f, 61.6f); arcTo(RectF(258.1f, 43.6f, 294.1f, 79.6f), 180f, 360f) }
+    private val pP = Path().apply { moveTo(205.1f, 98f); lineTo(205.1f, 61.6f); arcTo(RectF(205.1f, 43.6f, 241.1f, 79.6f), 180f, 180f); arcTo(RectF(205.1f, 43.6f, 241.1f, 79.6f), 0f, 180f) }
+    private val oP = Path().apply { moveTo(258.1f, 61.6f); arcTo(RectF(258.1f, 43.6f, 294.1f, 79.6f), 180f, 180f); arcTo(RectF(258.1f, 43.6f, 294.1f, 79.6f), 0f, 180f) }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val h = context.dp(44)
-        setMeasuredDimension((h * 268f / 79.1f).toInt(), h)
+        val h = context.dp(48)
+        setMeasuredDimension((h * 268f / 91f).toInt(), h)
     }
 
     override fun onDraw(canvas: Canvas) {
-        val sc = height / 79.1f
+        val sc = height / 91f
         canvas.save()
         canvas.scale(sc, sc)
-        canvas.translate(-31.6f, -24.4f)
+        canvas.translate(-31.6f, -13f)
         // le « t » en valeur : dégradé de la couleur du bouton Envoyer
         p.style = Paint.Style.STROKE
         p.shader = LinearGradient(31.6f, 24f, 80f, 86f, Pal.IND, Pal.CY, Shader.TileMode.CLAMP)
@@ -375,6 +375,99 @@ class WordmarkView(c: Context) : View(c) {
         // le point cyan du logo
         p.style = Paint.Style.FILL; p.color = Pal.CY
         canvas.drawCircle(72.4f, 30.8f, 5.6f, p)
+        canvas.restore()
+    }
+}
+
+
+/** Petite police « trait arrondi » (même style que le logo) pour les titres d'écran. Coordonnées en unités du logo. */
+object TitleFont {
+    class Gl(val w: Float, val ops: String)
+    const val GAP = 15f   // distance entre deux lettres (axe à axe, en plus de la largeur de la lettre)
+    const val TOP = 13f   // haut de la zone (accent de é)
+    const val H = 91f     // hauteur de la zone (jusqu'au bas des jambages g, q)
+    val glyphs: Map<Char, Gl> = mapOf(
+        'o' to Gl(36f, "M 0 61.6 E 18 61.6 18 18 180 180 E 18 61.6 18 18 0 180"),
+        'a' to Gl(36f, "M 36 43.6 L 36 79.6 M 0 61.6 E 18 61.6 18 18 180 180 E 18 61.6 18 18 0 180"),
+        'q' to Gl(36f, "M 36 43.6 L 36 98 M 0 61.6 E 18 61.6 18 18 180 180 E 18 61.6 18 18 0 180"),
+        'g' to Gl(36f, "M 0 61.6 E 18 61.6 18 18 180 180 E 18 61.6 18 18 0 180 M 36 43.6 L 36 80 E 18 80 18 18 0 140"),
+        'e' to Gl(36f, "M 0 61.6 L 36 61.6 E 18 61.6 18 18 0 -315"),
+        'é' to Gl(36f, "M 0 61.6 L 36 61.6 E 18 61.6 18 18 0 -315 M 13 28 L 23 19"),
+        'c' to Gl(30.7f, "M 30.73 48.87 E 18 61.6 18 18 -45 -270"),
+        'i' to Gl(0f, "M 0 43.6 L 0 79.6 M 0 28 L 0 28.01"),
+        'l' to Gl(0f, "M 0 26 L 0 79.6"),
+        'h' to Gl(22f, "M 0 26 L 0 79.6 M 0 61.6 E 11 61.6 11 18 180 180 L 22 79.6"),
+        'r' to Gl(14.8f, "M 0 43.6 L 0 79.6 M 0 61.6 E 11 61.6 11 18 180 110"),
+        's' to Gl(18f, "M 16.79 48.1 E 9 52.6 9 9 -30 -240 E 9 70.6 9 9 -90 240"),
+        't' to Gl(36.8f, "M 17.6 30.8 L 17.6 64.4 Q 17.6 78.8 32 78.8 M 0 43.6 L 36.8 43.6"),
+        'u' to Gl(22f, "M 0 43.6 L 0 61.6 E 11 61.6 11 18 180 -180 L 22 43.6 M 22 61.6 L 22 79.6"),
+        'F' to Gl(30f, "M 0 26 L 0 79.6 M 0 26 L 30 26 M 0 52 L 24 52"),
+        'H' to Gl(32f, "M 0 26 L 0 79.6 M 32 26 L 32 79.6 M 0 52 L 32 52"),
+        'R' to Gl(32f, "M 0 79.6 L 0 26 L 18 26 E 18 40.5 14.5 14.5 -90 180 L 0 55 M 16 55 L 32 79.6"),
+        ' ' to Gl(14f, "")
+    )
+    private val cache = HashMap<Char, Path>()
+    fun path(ch: Char): Path = cache.getOrPut(ch) { build(glyphs[ch]?.ops ?: "") }
+    fun adv(ch: Char): Float = (glyphs[ch]?.w ?: 20f) + GAP
+
+    /** M x y · L x y · Q cx cy x y · E cx cy rx ry départ(°) balayage(°) — les arcs sont découpés en morceaux de 180° max. */
+    private fun build(ops: String): Path {
+        val p = Path()
+        val t = ops.split(" ").filter { it.isNotEmpty() }
+        var i = 0
+        while (i < t.size) {
+            when (t[i]) {
+                "M" -> { p.moveTo(t[i + 1].toFloat(), t[i + 2].toFloat()); i += 3 }
+                "L" -> { p.lineTo(t[i + 1].toFloat(), t[i + 2].toFloat()); i += 3 }
+                "Q" -> { p.quadTo(t[i + 1].toFloat(), t[i + 2].toFloat(), t[i + 3].toFloat(), t[i + 4].toFloat()); i += 5 }
+                "E" -> {
+                    val cx = t[i + 1].toFloat(); val cy = t[i + 2].toFloat()
+                    val rx = t[i + 3].toFloat(); val ry = t[i + 4].toFloat()
+                    var a = t[i + 5].toFloat(); var rem = t[i + 6].toFloat()
+                    val r = RectF(cx - rx, cy - ry, cx + rx, cy + ry)
+                    while (Math.abs(rem) > 0.01f) {
+                        val st = if (rem > 0f) minOf(rem, 180f) else maxOf(rem, -180f)
+                        p.arcTo(r, a, st); a += st; rem -= st
+                    }
+                    i += 7
+                }
+                else -> i++
+            }
+        }
+        return p
+    }
+}
+
+/** Titre d'écran discret : même alphabet arrondi que le logo mais en trait fin, petit et légèrement estompé, pour laisser le nom « Tempo » au premier plan. */
+class TitleView(c: Context, private val text: String) : View(c) {
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; strokeWidth = 7f
+    }
+    private val total: Float = run {
+        var s = 0f
+        for (ch in text) s += TitleFont.adv(ch)
+        s - TitleFont.GAP + 7f
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val h = context.dp(36)
+        setMeasuredDimension((total * h / TitleFont.H).toInt() + 1, h)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val sc = height / TitleFont.H
+        canvas.save()
+        canvas.scale(sc, sc)
+        canvas.translate(3.5f, -TitleFont.TOP)
+        var x = 0f
+        for (ch in text) {
+            canvas.save()
+            canvas.translate(x, 0f)
+            p.color = Pal.ink; p.alpha = 205
+            canvas.drawPath(TitleFont.path(ch), p)
+            canvas.restore()
+            x += TitleFont.adv(ch)
+        }
         canvas.restore()
     }
 }

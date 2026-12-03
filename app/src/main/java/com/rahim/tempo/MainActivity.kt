@@ -313,17 +313,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun screen(title: String): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(24), dp(20), dp(12))
+        orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(16), dp(20), dp(12))
         if (title == "Tempo") {
-            // nom de l'appli : « t » du logo en valeur + petite barre dégradée dessous
+            // le nom de l'appli reste toujours au premier plan : lettres épaisses, « t » en dégradé, point cyan, petite barre
             addView(WordmarkView(this@MainActivity))
             val accent = View(this@MainActivity).apply {
                 background = android.graphics.drawable.GradientDrawable(
                     android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Pal.IND, Pal.CY)
                 ).apply { cornerRadius = dp(2).toFloat() }
             }
-            addView(accent, LinearLayout.LayoutParams(dp(40), dp(4)).apply { topMargin = dp(8); bottomMargin = dp(8) })
-        } else addView(label(title, 28f, bold = true))
+            addView(accent, LinearLayout.LayoutParams(dp(40), dp(4)).apply { topMargin = dp(2); bottomMargin = dp(10) })
+        } else {
+            // les autres écrans : titre fin et discret, sans barre
+            addView(TitleView(this@MainActivity, title), LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8); bottomMargin = dp(10) })
+        }
     }
 
     // ───────── Transfert ─────────
