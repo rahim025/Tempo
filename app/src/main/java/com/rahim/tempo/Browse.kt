@@ -199,3 +199,55 @@ class CatIcon(c: Context, private val kind: Int, private val c1: Int, private va
         canvas.restore()
     }
 }
+
+
+/** Liste d'un dossier : dossiers d'abord (on entre dedans), fichiers sélectionnables. */
+class FolderAdapter(private val ctx: Context, private val onDir: (java.io.File) -> Unit, private val onSel: () -> Unit) :
+    RecyclerView.Adapter<FolderAdapter.VH>() {
+
+    var data: List<java.io.File> = emptyList()
+    class VH(v: View, val img: ImageView, val name: TextView, val info: TextView, val end: TextView) : RecyclerView.ViewHolder(v)
+
+    override fun getItemCount() = data.size
+
+    override fun onCreateViewHolder(p: ViewGroup, t: Int): VH {
+        val img = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+        val name = ctx.label("", 15f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+        val info = ctx.label("", 12f, Pal.mut)
+        val end = TextView(ctx).apply { gravity = Gravity.CENTER; textSize = 13f; setTextColor(Color.WHITE) }
+        val row = LinearLayout(ctx).apply {
+            gravity = Gravity.CENTER_VERTICAL; setPadding(ctx.dp(16), ctx.dp(8), ctx.dp(16), ctx.dp(8))
+            layoutParams = RecyclerView.LayoutParams(-1, -2)
+        }
+        row.addView(img, LinearLayout.LayoutParams(ctx.dp(48), ctx.dp(48)))
+        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(ctx.dp(12), 0, ctx.dp(8), 0) }
+        col.addView(name); col.addView(info)
+        row.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(end, LinearLayout.LayoutParams(ctx.dp(24), ctx.dp(24)))
+        return VH(row, img, name, info, end)
+    }
+
+    private fun item(f: java.io.File) = Item(android.net.Uri.fromFile(f), f.name, f.length(), 4)
+
+    override fun onBindViewHolder(h: VH, pos: Int) {
+        val f = data[pos]
+        h.name.text = f.name
+        if (f.isDirectory) {
+            val n = f.list()?.size ?: 0
+            h.info.text = if (n == 0) "Dossier vide" else "$n élément(s)"
+            h.img.tag = null; h.img.setImageDrawable(null)
+            h.img.setImageBitmap(Thumbs.folder())
+            h.end.text = "›"; h.end.textSize = 22f; h.end.setTextColor(Pal.mut); h.end.background = null
+            h.itemView.setOnClickListener { onDir(f) }
+        } else {
+            val it = item(f)
+            h.info.text = fmt(f.length())
+            Thumbs.load(ctx, it, h.img)
+            h.end.textSize = 13f; ctx.setCheck(h.end, Sel.has(it))
+            h.itemView.setOnClickListener {
+                val p = h.bindingAdapterPosition
+                if (p >= 0) { val i = item(data[p]); Sel.toggle(i); ctx.setCheck(h.end, Sel.has(i)); onSel() }
+            }
+        }
+    }
+}

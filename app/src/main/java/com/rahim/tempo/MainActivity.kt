@@ -20,6 +20,7 @@ import android.provider.OpenableColumns
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import java.io.File
 import android.webkit.MimeTypeMap
 import android.widget.*
 import androidx.activity.result.contract.ActivityResultContracts
@@ -39,7 +40,7 @@ import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
-    companion object { var lastTab = 0; var fkind = 0; var fcat = -1; var histSent = false }
+    companion object { var lastTab = 0; var fkind = 0; var fcat = -1; var fdir: String? = null; var histSent = false }
 
     private lateinit var content: FrameLayout
     private lateinit var selBar: LinearLayout
@@ -89,7 +90,8 @@ class MainActivity : AppCompatActivity() {
         root.addView(navWrap)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (lastTab == 1 && fkind == 4 && fcat >= 0) { fcat = -1; show(1) }
+                if (lastTab == 1 && fkind == 4 && fcat == 6) { folderUp(); show(1) }
+                else if (lastTab == 1 && fkind == 4 && fcat >= 0) { fcat = -1; show(1) }
                 else { isEnabled = false; onBackPressedDispatcher.onBackPressed(); isEnabled = true }
             }
         })
@@ -120,12 +122,11 @@ class MainActivity : AppCompatActivity() {
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
 
     private fun askAuth(id: String, info: ConnectionInfo) {
-        AlertDialog.Builder(this)
-            .setTitle("Connexion avec ${info.endpointName}")
-            .setMessage("Code : ${info.authenticationDigits}\n\nVérifie que le même code s'affiche sur l'autre téléphone.")
-            .setPositiveButton("Accepter") { _, _ -> Transfer.accept(id) }
-            .setNegativeButton("Refuser") { _, _ -> Transfer.reject(id) }
-            .setCancelable(false).show()
+        val d = styledDialog("Connexion avec ${Avatars.display(info.endpointName)}",
+            "Code : ${info.authenticationDigits}\n\nVérifie que le même code s'affiche sur l'autre téléphone.",
+            ok = "Accepter", cancel = "Refuser", onCancel = { Transfer.reject(id) }) { Transfer.accept(id) }
+        d.setCancelable(false)
+        d.show()
     }
 
     private fun withPerms(perms: Array<String>, action: () -> Unit) {
@@ -232,10 +233,20 @@ class MainActivity : AppCompatActivity() {
             pulse.active = t.mode != 0
             selInfo.text = if (Sel.items.isEmpty()) "" else "${Sel.items.size} fichier(s) prêt(s) à envoyer · ${fmt(Sel.total())}"
             list.removeAllViews()
+            if (t.found.isEmpty() && t.active.isEmpty() && t.queue.isEmpty() && t.mode == 0 && t.connected.isEmpty()) {
+                val g = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(16), dp(18), dp(16))
+                    background = round(Pal.card, dp(20).toFloat(), dp(1), if (Pal.dark) 0xFF232B4D.toInt() else 0xFFDDE2F3.toInt())
+                }
+                g.addView(label("Comment ça marche", 16f, bold = true))
+                listOf("1  Choisis tes fichiers dans l'onglet Fichiers", "2  Appuie sur Envoyer sur ce téléphone", "3  Appuie sur Recevoir sur l'autre", "4  Les fichiers reçus vont dans Téléchargements/Tempo")
+                    .forEach { g.addView(label(it, 14f, Pal.mut).apply { setPadding(0, dp(8), 0, 0) }) }
+                list.addView(g, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(20) })
+            }
             if (t.found.isNotEmpty()) {
                 list.addView(label("Appareils trouvés", 13f, Pal.mut).apply { setPadding(0, dp(18), 0, dp(6)) })
                 t.found.forEach { (id, n) ->
-                    list.addView(label("📱  $n", 16f).apply {
+                    list.addView(label(n, 16f).apply {
                         setPadding(dp(16), dp(14), dp(16), dp(14)); background = round(Pal.card, dp(14).toFloat())
                         setOnClickListener { Transfer.connect(id) }
                     }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
@@ -370,6 +381,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Onglet « Fichiers » : recherche, mémoire du téléphone, catégories. */
     private fun filesHome(): View {
+        if (fcat == 6) return filesFolder()
         if (fcat >= 0) return filesCategory(fcat)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; isFocusableInTouchMode = true }
         val search = EditText(this).apply {
@@ -407,6 +419,9 @@ class MainActivity : AppCompatActivity() {
         bar.addView(fill, LinearLayout.LayoutParams(0, -1, 0.001f))
         bar.addView(rest, LinearLayout.LayoutParams(0, -1, 1f))
         card.addView(bar, LinearLayout.LayoutParams(-1, dp(10)))
+        card.addView(label("Toucher pour parcourir les dossiers  ›", 13f, Pal.IND, true).apply { setPadding(0, dp(12), 0, 0) })
+        card.setOnClickListener { fdir = null; fcat = 6; show(1) }
+        pressable(card)
         body.addView(card)
         android.animation.ValueAnimator.ofFloat(0.001f, frac).apply {
             duration = 800; interpolator = DecelerateInterpolator()
@@ -458,7 +473,6 @@ class MainActivity : AppCompatActivity() {
         }
         val selCount = Sel.items.values.count { it.kind == 4 }
         if (selCount > 0) addRow(6, Pal.IND, Pal.CY, "Sélectionnés ($selCount)", "Fichiers choisis, prêts à envoyer") { fcat = 5; show(1) }
-        addRow(6, 0xFF64748B.toInt(), 0xFF94A3B8.toInt(), "Parcourir…", "Choisir des fichiers à la main") { picker.launch("*/*") }
 
         fun setCounts() {
             val d = Cats.data ?: return
@@ -517,6 +531,37 @@ class MainActivity : AppCompatActivity() {
         return root
     }
 
+    private fun folderUp() {
+        val base = Environment.getExternalStorageDirectory()
+        val d = File(fdir ?: base.path); val p = d.parentFile
+        if (p != null && d.path != base.path && p.path.startsWith(base.path)) fdir = p.path else { fcat = -1; fdir = null }
+    }
+
+    /** Explorateur : stockage interne, dossier par dossier. */
+    private fun filesFolder(): View {
+        val base = Environment.getExternalStorageDirectory()
+        var dir = File(fdir ?: base.path)
+        if (!dir.path.startsWith(base.path)) dir = base
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), dp(4), dp(8), dp(8)) }
+        head.addView(label("‹", 30f, Pal.IND, true).apply { setPadding(dp(8), 0, dp(14), dp(4)); setOnClickListener { folderUp(); show(1) } })
+        val rel = dir.path.removePrefix(base.path).trim('/')
+        head.addView(label(if (rel.isEmpty()) "Stockage interne" else rel.replace("/", "  ›  "), 16f, bold = true).apply { maxLines = 2 }, LinearLayout.LayoutParams(0, -2, 1f))
+        root.addView(head)
+        if (Build.VERSION.SDK_INT >= 30 && !Cats.hasAll()) {
+            root.addView(emptyState("🔒", "Accès aux fichiers désactivé", "Autorise Tempo à parcourir le stockage pour explorer tes dossiers."))
+            root.addView(pill("Autoriser", true) { askAllFiles() }, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(40), dp(8), dp(40), 0) })
+            return root
+        }
+        val list = (dir.listFiles() ?: emptyArray()).filter { !it.name.startsWith(".") }
+            .sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
+        if (list.isEmpty()) { root.addView(emptyState("📂", "Dossier vide", "Aucun fichier ici.")); return root }
+        val ad = FolderAdapter(this, { fdir = it.path; show(1) }) { updateSelBar() }
+        ad.data = list
+        root.addView(RecyclerView(this).apply { layoutManager = LinearLayoutManager(this@MainActivity); adapter = ad }, LinearLayout.LayoutParams(-1, 0, 1f))
+        return root
+    }
+
     // ───────── Historique ─────────
     private fun historyScreen(): View {
         val col = screen("Historique")
@@ -525,7 +570,9 @@ class MainActivity : AppCompatActivity() {
         toggle.addView(pill("↑ Envoyé", histSent) { histSent = true; show(2) }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(6) })
         col.addView(toggle)
         val list = Store.history().filter { it.sent == histSent }
-        if (list.isEmpty()) col.addView(label("Rien ici pour l'instant.", 14f, Pal.mut).apply { setPadding(0, dp(24), 0, 0) })
+        if (list.isEmpty()) col.addView(emptyState(if (histSent) "📤" else "📥",
+            if (histSent) "Aucun fichier envoyé" else "Aucun fichier reçu",
+            if (histSent) "Les fichiers que tu envoies apparaîtront ici." else "Les fichiers reçus apparaîtront ici, et restent dans Téléchargements/Tempo."))
         val df = SimpleDateFormat("d MMM yyyy", Locale.getDefault())
         val tf = SimpleDateFormat("HH:mm", Locale.getDefault())
         var last = ""
@@ -565,14 +612,52 @@ class MainActivity : AppCompatActivity() {
         return row
     }
 
+    private fun editProfile() {
+        var pick = Store.avatar
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val cells = ArrayList<TextView>()
+        for (r in 0..1) {
+            val row = LinearLayout(this).apply { gravity = Gravity.CENTER }
+            for (c in 0..5) {
+                val i = r * 6 + c
+                val cell = FrameLayout(this)
+                fun draw() { cell.removeAllViews(); cell.addView(avatarView(i, 44, pick == i), FrameLayout.LayoutParams(dp(44), dp(44))) }
+                draw()
+                cell.setOnClickListener { pick = i; for (rr in 0 until body.childCount) { val rw = body.getChildAt(rr) as? LinearLayout ?: continue
+                    for (cc in 0 until rw.childCount) { val f = rw.getChildAt(cc) as? FrameLayout ?: continue; f.removeAllViews(); f.addView(avatarView(rr * 6 + cc, 44, pick == rr * 6 + cc), FrameLayout.LayoutParams(dp(44), dp(44))) } } }
+                row.addView(cell, LinearLayout.LayoutParams(dp(48), dp(48)).apply { setMargins(dp(2), dp(3), dp(2), dp(3)) })
+            }
+            body.addView(row)
+        }
+        val et = EditText(this).apply {
+            setText(Store.deviceName); setSelection(text.length); hint = "Nom de l'appareil"
+            setTextColor(Pal.ink); setHintTextColor(Pal.mut); textSize = 16f; maxLines = 1; inputType = InputType.TYPE_CLASS_TEXT
+            background = round(if (Pal.dark) 0xFF0E1329.toInt() else 0xFFF1F3FB.toInt(), dp(26).toFloat())
+            setPadding(dp(20), dp(12), dp(20), dp(12))
+        }
+        body.addView(et, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
+        styledDialog("Mon profil", "Ton avatar et ton nom s'affichent sur l'autre téléphone.", body) {
+            Store.avatar = pick
+            et.text.toString().trim().takeIf { it.isNotEmpty() }?.let { Store.deviceName = it }
+            show(3)
+        }.show()
+    }
+
     private fun settingsScreen(): View {
         val col = screen("Réglages")
-        col.addView(setRow("Nom de l'appareil", Store.deviceName, null) {
-            val et = EditText(this).apply { setText(Store.deviceName) }
-            AlertDialog.Builder(this).setTitle("Nom de l'appareil").setView(et)
-                .setPositiveButton("OK") { _, _ -> et.text.toString().trim().takeIf { it.isNotEmpty() }?.let { Store.deviceName = it; show(3) } }
-                .setNegativeButton("Annuler", null).show()
-        })
+        col.addView(storageCard(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        val prof = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = round(Pal.card, dp(20).toFloat(), dp(1), if (Pal.dark) 0xFF232B4D.toInt() else 0xFFDDE2F3.toInt())
+            setOnClickListener { editProfile() }
+        }
+        pressable(prof)
+        prof.addView(avatarView(Store.avatar, 56), LinearLayout.LayoutParams(dp(56), dp(56)))
+        val pc = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(8), 0) }
+        pc.addView(label(Store.deviceName, 17f, bold = true)); pc.addView(label("Toucher pour changer l'avatar ou le nom", 12f, Pal.mut))
+        prof.addView(pc, LinearLayout.LayoutParams(0, -2, 1f))
+        prof.addView(label("›", 22f, Pal.mut))
+        col.addView(prof, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
         col.addView(setRow("Thème sombre", "", SwitchCompat(this).apply {
             isChecked = Pal.dark
             setOnCheckedChangeListener { _, v -> Store.dark = v; AppCompatDelegate.setDefaultNightMode(if (v) AppCompatDelegate.MODE_NIGHT_YES else AppCompatDelegate.MODE_NIGHT_NO); recreate() }
@@ -591,9 +676,7 @@ class MainActivity : AppCompatActivity() {
                 .show()
         })
         col.addView(setRow("Effacer l'historique", "Les fichiers reçus restent dans Téléchargements/Tempo", null) {
-            AlertDialog.Builder(this).setMessage("Effacer tout l'historique ?")
-                .setPositiveButton("Effacer") { _, _ -> Store.clear(); toast("Historique effacé") }
-                .setNegativeButton("Annuler", null).show()
+            styledDialog("Effacer l'historique ?", "Les fichiers déjà reçus restent dans Téléchargements/Tempo.", ok = "Effacer") { Store.clear(); toast("Historique effacé") }.show()
         })
         col.addView(setRow("Rechercher une mise à jour", "Version installée : 0.2.1", null) { Updater.check(this, true) })
         col.addView(setRow("À propos", "Tempo 0.2.1 · transfert Nearby (Wi-Fi Direct / hotspot / Bluetooth) · sans publicité", null, null))

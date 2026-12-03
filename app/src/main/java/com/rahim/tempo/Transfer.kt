@@ -83,7 +83,7 @@ object Transfer {
     fun receive() {
         client.stopDiscovery(); found.clear()
         val o = AdvertisingOptions.Builder().setStrategy(strategy).build()
-        client.startAdvertising(Store.deviceName, SERVICE, connectionCb, o)
+        client.startAdvertising(Avatars.wire(), SERVICE, connectionCb, o)
             .addOnSuccessListener { mode = 1; changed() }
             .addOnFailureListener {
                 if (it.message?.contains("ALREADY_ADVERTISING") == true) { mode = 1 } else { mode = 0; say("Erreur : ${it.message}") }
@@ -103,7 +103,7 @@ object Transfer {
     }
 
     fun connect(id: String) {
-        client.requestConnection(Store.deviceName, id, connectionCb)
+        client.requestConnection(Avatars.wire(), id, connectionCb)
             .addOnFailureListener { say("Connexion impossible : ${it.message}") }
     }
 
@@ -145,13 +145,13 @@ object Transfer {
     private val sentUris = HashMap<Long, String>()
 
     private val discoveryCb = object : EndpointDiscoveryCallback() {
-        override fun onEndpointFound(id: String, info: DiscoveredEndpointInfo) { found[id] = info.endpointName; changed() }
+        override fun onEndpointFound(id: String, info: DiscoveredEndpointInfo) { found[id] = Avatars.display(info.endpointName); changed() }
         override fun onEndpointLost(id: String) { found.remove(id); changed() }
     }
 
     private val connectionCb = object : ConnectionLifecycleCallback() {
         override fun onConnectionInitiated(id: String, info: ConnectionInfo) {
-            pendingNames[id] = info.endpointName
+            pendingNames[id] = Avatars.display(info.endpointName)
             if (onAuth != null) onAuth?.invoke(id, info) else pendingAuth.add(id to info)
         }
 

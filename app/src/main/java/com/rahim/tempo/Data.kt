@@ -51,6 +51,9 @@ object Store {
     var fastMode: Boolean
         get() = sp.getBoolean("fast", true)
         set(v) { sp.edit().putBoolean("fast", v).apply() }
+    var avatar: Int
+        get() = sp.getInt("avatar", 0).coerceIn(0, 11)
+        set(v) { sp.edit().putInt("avatar", v).apply() }
     var deviceName: String
         get() = sp.getString("name", null) ?: Build.MODEL
         set(v) { sp.edit().putString("name", v).apply() }
@@ -141,6 +144,17 @@ object Thumbs {
         p.textSize = if (ext.length > 3) 38f else 46f; p.textAlign = Paint.Align.CENTER
         cv.drawText(ext, px / 2f, px / 2f + p.textSize / 3f, p)
         return b
+    }
+
+    private var folderBmp: Bitmap? = null
+    fun folder(): Bitmap = folderBmp ?: run {
+        val px = 160; val b = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
+        val cv = Canvas(b); val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.color = 0xFF6366F1.toInt(); cv.drawRoundRect(RectF(0f, 0f, px.toFloat(), px.toFloat()), 40f, 40f, p)
+        p.color = Color.WHITE
+        cv.drawRoundRect(RectF(32f, 52f, 76f, 70f), 8f, 8f, p)
+        cv.drawRoundRect(RectF(32f, 60f, 128f, 118f), 10f, 10f, p)
+        b.also { folderBmp = it }
     }
 
     fun load(c: Context, item: Item, iv: ImageView) {
