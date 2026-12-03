@@ -56,10 +56,8 @@ object Transfer {
 
     /** 0 inactif, 1 visible (je reçois), 2 recherche (j'envoie) */
     var mode = 0
-    /** Code QR affiché par le téléphone qui reçoit. */
-    var pairCode: String? = null
-    /** Code scanné par le téléphone qui envoie. */
-    private var scanCode: String? = null
+    /** Téléphones auxquels CE téléphone a demandé la connexion (celui qui reçoit) : il accepte tout seul, sans question. */
+    private val outgoing = HashSet<String>()
     private val tried = HashSet<String>()
     var onChange: (() -> Unit)? = null
     var onMessage: ((String) -> Unit)? = null
@@ -97,12 +95,11 @@ object Transfer {
     }
     private fun say(s: String) = onMessage?.invoke(s)
 
-    /** Celui qui ENVOIE se rend visible et affiche son code QR : l'autre téléphone le scanne. */
+    /** Celui qui ENVOIE se rend visible : l'autre téléphone, qui appuie sur Recevoir, le trouve tout seul. */
     fun advertise() {
         client.stopDiscovery(); found.clear()
-        if (mode != 1 || pairCode == null) pairCode = Qr.newCode()
         val o = AdvertisingOptions.Builder().setStrategy(strategy).build()
-        client.startAdvertising(Avatars.wire() + "~" + Qr.tag(pairCode!!), SERVICE, connectionCb, o)
+        client.startAdvertising(Avatars.wire(), SERVICE, connectionCb, o)
             .addOnSuccessListener { mode = 1; changed() }
             .addOnFailureListener {
                 if (it.message?.contains("ALREADY_ADVERTISING") == true) { mode = 1 } else { mode = 0; fail(it) }
@@ -110,8 +107,8 @@ object Transfer {
             }
     }
 
-    fun search(code: String? = null) {
-        scanCode = code; tried.clear()
+    fun search() {
+        tried.clear()
         client.stopAdvertising(); found.clear()
         val o = DiscoveryOptions.Builder().setStrategy(strategy).build()
         client.startDiscovery(SERVICE, discoveryCb, o)
@@ -123,8 +120,9 @@ object Transfer {
     }
 
     fun connect(id: String) {
-        client.requestConnection(Avatars.wire() + (scanCode?.let { "~$it" } ?: ""), id, connectionCb)
-            .addOnFailureListener { say("Connexion impossible : ${it.message}") }
+        outgoing.add(id)
+        client.requestConnection(Avatars.wire(), id, connectionCb)
+            .addOnFailureListener { outgoing.remove(id); say("Connexion impossible : ${it.message}") }
     }
 
     fun accept(id: String) { client.acceptConnection(id, payloadCb) }
@@ -138,7 +136,7 @@ object Transfer {
     fun stopAll() {
         client.stopAllEndpoints(); client.stopAdvertising(); client.stopDiscovery()
         connected.clear(); found.clear(); queue.clear(); incoming.clear(); finished.clear(); mode = 0
-        pairCode = null; scanCode = null; tried.clear()
+        outgoing.clear(); tried.clear()
         changed()
     }
 
@@ -169,25 +167,22 @@ object Transfer {
         override fun onEndpointFound(id: String, info: DiscoveredEndpointInfo) {
             try {
                 found[id] = Avatars.display(info.endpointName)
-                val sc = scanCode
-                if (sc != null && info.endpointName.endsWith("~" + Qr.tag(sc)) && tried.add(id)) connect(id)
                 changed()
+                // un seul téléphone trouvé : on se connecte tout seul (rapide) ; plusieurs : on laisse choisir dans la liste
+                main.postDelayed({
+                    if (mode == 2 && connected.isEmpty() && found.size == 1 && found.containsKey(id) && tried.add(id)) connect(id)
+                }, 900)
             } catch (e: Throwable) { say("Erreur : ${e.message}") }
         }
         override fun onEndpointLost(id: String) { found.remove(id); changed() }
-    }
-
-    /** Connexion venue du code QR : le code a déjà prouvé que c'est le bon téléphone, pas besoin de confirmer. */
-    private fun trusted(name: String): Boolean {
-        val sc = scanCode; val pc = pairCode
-        return (sc != null && name.endsWith("~" + Qr.tag(sc))) || (pc != null && name.endsWith("~$pc"))
     }
 
     private val connectionCb = object : ConnectionLifecycleCallback() {
         override fun onConnectionInitiated(id: String, info: ConnectionInfo) {
             try {
                 pendingNames[id] = Avatars.display(info.endpointName)
-                if (trusted(info.endpointName)) { accept(id); return }
+                // celui qui reçoit a demandé la connexion : il accepte tout seul ; celui qui envoie confirme d'un appui
+                if (outgoing.remove(id)) { accept(id); return }
                 if (onAuth != null) onAuth?.invoke(id, info) else pendingAuth.add(id to info)
             } catch (e: Throwable) { say("Erreur de connexion : ${e.message}") }
         }
@@ -198,7 +193,7 @@ object Transfer {
                 connected[id] = pendingNames[id] ?: id
                 found.remove(id)
                 if (mode == 2) client.stopDiscovery()
-                scanCode = null; tried.clear()
+                tried.clear()
                 say("Connecté à ${connected[id]}")
                 val q = queue.toList(); queue.clear()
                 q.forEach { sendItem(it) }

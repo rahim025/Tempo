@@ -36,9 +36,6 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.gms.nearby.connection.ConnectionInfo
-import com.google.mlkit.vision.barcode.common.Barcode
-import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
-import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -319,8 +316,8 @@ class MainActivity : AppCompatActivity() {
     private fun toast(s: String) = Fx.toast(this, s)
 
     private fun askAuth(id: String, info: ConnectionInfo) {
-        val d = styledDialog("Connexion avec ${Avatars.display(info.endpointName)}",
-            "Code : ${info.authenticationDigits}\n\nVérifie que le même code s'affiche sur l'autre téléphone.",
+        val d = styledDialog("${Avatars.display(info.endpointName)} veut se connecter",
+            "Accepte pour échanger des fichiers avec ce téléphone.",
             ok = "Accepter", cancel = "Refuser", onCancel = { Transfer.reject(id) }) { Transfer.accept(id) }
         d.setCancelable(false)
         d.show()
@@ -470,33 +467,11 @@ class MainActivity : AppCompatActivity() {
         selText.text = "$n sélectionné(s) · ${fmt(Sel.total())}"
     }
 
-    private var qrCode: String? = null
-    private var qrBmp: android.graphics.Bitmap? = null
-    private fun qrBitmap(code: String): android.graphics.Bitmap {
-        if (qrCode != code || qrBmp == null) { qrBmp = Qr.bitmap(Qr.payload(code), 640); qrCode = code }
-        return qrBmp!!
-    }
-
-    /** RECEVOIR : on scanne le QR affiché par le téléphone qui envoie, puis la connexion se fait toute seule. */
-    private fun scanQr() {
+    /** RECEVOIR : simple et rapide, on cherche le téléphone qui envoie et on se connecte (tout seul s'il n'y en a qu'un). */
+    private fun receive() {
         withPerms(Transfer.perms()) {
-            val opts = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
-            GmsBarcodeScanning.getClient(this, opts).startScan()
-                .addOnSuccessListener { b ->
-                    val code = Qr.parse(b.rawValue)
-                    if (code == null) toast("Ce n'est pas un code Tempo")
-                    else {
-                        Transfer.search(code)
-                        show(0)
-                        toast("Connexion en cours…")
-                    }
-                }
-                .addOnFailureListener {
-                    // scanner indisponible : on cherche l'autre téléphone dans une liste
-                    Transfer.search()
-                    show(0)
-                    toast("Scan impossible : choisis l'autre téléphone dans la liste")
-                }
+            Transfer.search()
+            show(0)
         }
     }
 
@@ -541,7 +516,7 @@ class MainActivity : AppCompatActivity() {
         col.addView(pulse, LinearLayout.LayoutParams(-1, dp(220)))
         val btns = LinearLayout(this)
         btns.addView(pill("ENVOYER", true) { sendSelection() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
-        btns.addView(pill("RECEVOIR", false) { scanQr() }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(8) })
+        btns.addView(pill("RECEVOIR", false) { receive() }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(8) })
         col.addView(btns)
         val selInfo = label("", 13f, Pal.mut).apply { gravity = Gravity.CENTER; setPadding(0, dp(10), 0, 0) }
         col.addView(selInfo)
@@ -551,46 +526,26 @@ class MainActivity : AppCompatActivity() {
             val t = Transfer
             status.text = when {
                 t.connected.isNotEmpty() -> "Connecté à : " + t.connected.values.joinToString(", ")
-                t.mode == 1 -> "En attente · fais scanner le code QR par l'autre téléphone"
-                t.mode == 2 -> "Recherche d'appareils…"
+                t.mode == 1 -> "En attente · sur l'autre téléphone, appuie sur Recevoir"
+                t.mode == 2 -> "Recherche du téléphone qui envoie…"
                 else -> "Prêt · choisis des fichiers puis Envoyer, ou Recevoir"
             }
             chip.visibility = if (Store.turbo) View.VISIBLE else View.GONE
             pulse.active = t.mode != 0 && !Store.turbo
             selInfo.text = if (Sel.items.isEmpty()) "" else "${Sel.items.size} fichier(s) prêt(s) à envoyer · ${fmt(Sel.total())}"
             list.removeAllViews()
-            val pc = t.pairCode
-            if (t.mode == 1 && t.connected.isEmpty() && pc != null) {
-                val qc = LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
-                    setPadding(dp(18), dp(16), dp(18), dp(16))
-                    background = round(Pal.card, dp(20).toFloat(), dp(1), Pal.line)
-                }
-                qc.addView(label("Code QR de connexion", 16f, bold = true))
-                qc.addView(View(this@MainActivity).apply {
-                    background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Pal.IND, Pal.CY)).apply { cornerRadius = dp(2).toFloat() }
-                }, LinearLayout.LayoutParams(dp(40), dp(4)).apply { topMargin = dp(6) })
-                qc.addView(label("Sur l'autre téléphone, appuie sur Recevoir et vise ce code.", 13f, Pal.mut).apply { gravity = Gravity.CENTER; setPadding(0, dp(10), 0, dp(14)) })
-                val img = ImageView(this@MainActivity).apply {
-                    setImageBitmap(qrBitmap(pc))
-                    background = round(android.graphics.Color.WHITE, dp(18).toFloat())
-                    setPadding(dp(12), dp(12), dp(12), dp(12))
-                }
-                qc.addView(img, LinearLayout.LayoutParams(dp(232), dp(232)))
-                list.addView(qc, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
-            }
             if (t.found.isEmpty() && t.active.isEmpty() && t.queue.isEmpty() && t.mode == 0 && t.connected.isEmpty()) {
                 val g = LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(16), dp(18), dp(16))
                     background = round(Pal.card, dp(20).toFloat(), dp(1), Pal.line)
                 }
                 g.addView(label("Comment ça marche", 16f, bold = true))
-                listOf("1  Choisis tes fichiers dans l'onglet Fichiers", "2  Appuie sur Envoyer : un code QR s'affiche", "3  Sur l'autre téléphone, appuie sur Recevoir et scanne ce code", "4  Les fichiers reçus vont dans Téléchargements/Tempo")
+                listOf("1  Choisis tes fichiers dans l'onglet Fichiers", "2  Appuie sur Envoyer", "3  Sur l'autre téléphone, appuie sur Recevoir", "4  Accepte la connexion : les fichiers reçus vont dans Téléchargements/Tempo")
                     .forEach { g.addView(label(it, 14f, Pal.mut).apply { setPadding(0, dp(8), 0, 0) }) }
                 list.addView(g, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(20) })
             }
             if (t.found.isNotEmpty()) {
-                list.addView(label("Appareils trouvés", 13f, Pal.mut).apply { setPadding(0, dp(18), 0, dp(6)) })
+                list.addView(label("Touche le téléphone pour te connecter", 13f, Pal.mut).apply { setPadding(0, dp(18), 0, dp(6)) })
                 t.found.forEach { (id, n) ->
                     list.addView(label(n, 16f).apply {
                         setPadding(dp(16), dp(14), dp(16), dp(14)); background = round(Pal.card, dp(14).toFloat())
