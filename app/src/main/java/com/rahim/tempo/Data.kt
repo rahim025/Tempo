@@ -7,6 +7,9 @@ import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Path
+import android.graphics.Shader
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -128,35 +131,42 @@ object Thumbs {
         return b
     }
 
-    /** Pastille colorée avec l'extension du fichier (PDF, ZIP…) pour les fichiers sans miniature. */
+    /** Pastille de fichier au style Tempo : dégradé indigo → cyan, feuille blanche, extension en dessous. */
     fun badge(name: String): Bitmap {
         val ext = name.substringAfterLast('.', "").uppercase().take(4).ifEmpty { "FILE" }
-        val color = when (ext.lowercase()) {
-            "pdf" -> 0xFFEF4444; "doc", "docx", "odt", "rtf" -> 0xFF3B82F6
-            "xls", "xlsx", "csv", "ods" -> 0xFF22C55E; "ppt", "pptx", "odp" -> 0xFFF97316
-            "zip", "rar", "7z", "tar", "gz", "iso" -> 0xFFF59E0B; "apk" -> 0xFF10B981
-            "txt", "epub", "mobi", "chm", "umd", "ebk" -> 0xFF8B5CF6
-            else -> 0xFF64748B
-        }.toInt()
         val px = 160
         val b = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
         val cv = Canvas(b)
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        p.color = color; cv.drawRoundRect(RectF(0f, 0f, px.toFloat(), px.toFloat()), 40f, 40f, p)
-        p.color = Color.WHITE; p.typeface = Typeface.DEFAULT_BOLD
-        p.textSize = if (ext.length > 3) 38f else 46f; p.textAlign = Paint.Align.CENTER
-        cv.drawText(ext, px / 2f, px / 2f + p.textSize / 3f, p)
+        p.shader = LinearGradient(0f, 0f, px.toFloat(), px.toFloat(), Pal.IND, Pal.CY, Shader.TileMode.CLAMP)
+        cv.drawRoundRect(RectF(0f, 0f, px.toFloat(), px.toFloat()), 40f, 40f, p)
+        p.shader = null
+        p.color = Color.WHITE; p.style = Paint.Style.STROKE; p.strokeWidth = 6f
+        p.strokeJoin = Paint.Join.ROUND; p.strokeCap = Paint.Cap.ROUND
+        val sheet = Path().apply {
+            moveTo(49f, 24f); lineTo(91f, 24f); lineTo(111f, 44f); lineTo(111f, 98f); lineTo(49f, 98f); close()
+            moveTo(91f, 24f); lineTo(91f, 44f); lineTo(111f, 44f)
+        }
+        cv.drawPath(sheet, p)
+        p.style = Paint.Style.FILL; p.typeface = Typeface.DEFAULT_BOLD
+        p.textSize = if (ext.length > 3) 26f else 30f; p.textAlign = Paint.Align.CENTER
+        cv.drawText(ext, px / 2f, 140f, p)
         return b
     }
 
     private var folderBmp: Bitmap? = null
+    /** Dossier au même style : dégradé Tempo et contour blanc. */
     fun folder(): Bitmap = folderBmp ?: run {
         val px = 160; val b = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
         val cv = Canvas(b); val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        p.color = 0xFF6366F1.toInt(); cv.drawRoundRect(RectF(0f, 0f, px.toFloat(), px.toFloat()), 40f, 40f, p)
-        p.color = Color.WHITE
-        cv.drawRoundRect(RectF(32f, 52f, 76f, 70f), 8f, 8f, p)
-        cv.drawRoundRect(RectF(32f, 60f, 128f, 118f), 10f, 10f, p)
+        p.shader = LinearGradient(0f, 0f, px.toFloat(), px.toFloat(), Pal.IND, Pal.CY, Shader.TileMode.CLAMP)
+        cv.drawRoundRect(RectF(0f, 0f, px.toFloat(), px.toFloat()), 40f, 40f, p)
+        p.shader = null
+        p.color = Color.WHITE; p.style = Paint.Style.STROKE; p.strokeWidth = 6f
+        p.strokeJoin = Paint.Join.ROUND; p.strokeCap = Paint.Cap.ROUND
+        cv.drawRoundRect(RectF(34f, 62f, 126f, 118f), 12f, 12f, p)
+        val tab = Path().apply { moveTo(34f, 62f); lineTo(34f, 46f); lineTo(66f, 46f); lineTo(78f, 62f) }
+        cv.drawPath(tab, p)
         b.also { folderBmp = it }
     }
 
@@ -180,4 +190,35 @@ object Thumbs {
             } catch (e: Exception) { /* pas de miniature */ }
         }
     }
+
+    private val bigCache = LruCache<String, Bitmap>(24)
+
+    /** Grande image pour l'historique : la vraie photo, nette, pas une petite vignette. */
+    fun loadBig(c: Context, uriStr: String, name: String, iv: ImageView, px: Int = 900) {
+        val key = "big:$uriStr"
+        iv.tag = key
+        iv.setImageDrawable(null)
+        bigCache.get(key)?.let { iv.setImageBitmap(it); return }
+        pool.execute {
+            try {
+                val uri = Uri.parse(uriStr)
+                val b: Bitmap = try {
+                    c.contentResolver.loadThumbnail(uri, Size(px, px), null)
+                } catch (e: Exception) {
+                    decode(c, uri, px) ?: badge(name)
+                }
+                bigCache.put(key, b)
+                main.post { if (iv.tag == key) iv.setImageBitmap(b) }
+            } catch (e: Exception) { /* fichier introuvable */ }
+        }
+    }
+
+    private fun decode(c: Context, uri: Uri, px: Int): Bitmap? = try {
+        val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        c.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, o) }
+        var k = 1
+        while (o.outWidth / (k * 2) >= px && o.outHeight / (k * 2) >= px) k *= 2
+        val o2 = android.graphics.BitmapFactory.Options().apply { inSampleSize = k }
+        c.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, o2) }
+    } catch (e: Exception) { null }
 }

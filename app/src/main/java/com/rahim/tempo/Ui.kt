@@ -123,8 +123,7 @@ object Storage {
 fun Context.emptyState(icon: String, title: String, sub: String): View = LinearLayout(this).apply {
     orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
     setPadding(dp(24), dp(48), dp(24), dp(24))
-    addView(TextView(context).apply {
-        text = icon; textSize = 34f; gravity = Gravity.CENTER
+    addView(GlyphView(context, when (icon) { "🔒" -> "lock"; "📂" -> "folder"; "📤" -> "up"; "📥" -> "down"; else -> "file" }).apply {
         background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(Pal.IND, Pal.CY)).apply { shape = GradientDrawable.OVAL }
     }, LinearLayout.LayoutParams(dp(88), dp(88)))
     addView(label(title, 18f, bold = true).apply { gravity = Gravity.CENTER; setPadding(0, dp(16), 0, dp(6)) })
@@ -477,6 +476,52 @@ class TitleView(c: Context, private val text: String) : View(c) {
             canvas.drawPath(TitleFont.path(ch), p)
             canvas.restore()
             x += TitleFont.adv(ch)
+        }
+        canvas.restore()
+    }
+}
+
+
+/** Pictogrammes dessinés (contour blanc arrondi) : même écriture graphique que la barre de navigation. */
+class GlyphView(c: Context, private val kind: String) : View(c) {
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE; style = Paint.Style.STROKE; strokeWidth = 5f
+        strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val s = minOf(width, height) / 100f
+        canvas.save(); canvas.scale(s, s)
+        when (kind) {
+            "lock" -> {
+                canvas.drawRoundRect(RectF(30f, 46f, 70f, 76f), 6f, 6f, p)
+                canvas.drawArc(RectF(36f, 24f, 64f, 52f), 180f, 180f, false, p)
+                canvas.drawLine(36f, 38f, 36f, 46f, p); canvas.drawLine(64f, 38f, 64f, 46f, p)
+                canvas.drawLine(50f, 58f, 50f, 64f, p)
+            }
+            "folder" -> {
+                canvas.drawRoundRect(RectF(24f, 40f, 76f, 72f), 6f, 6f, p)
+                val tab = Path().apply { moveTo(24f, 40f); lineTo(24f, 30f); lineTo(42f, 30f); lineTo(48f, 40f) }
+                canvas.drawPath(tab, p)
+            }
+            "up", "down" -> {
+                val up = kind == "up"
+                canvas.drawLine(50f, 30f, 50f, 62f, p)
+                val head = Path().apply {
+                    if (up) { moveTo(38f, 42f); lineTo(50f, 30f); lineTo(62f, 42f) }
+                    else { moveTo(38f, 50f); lineTo(50f, 62f); lineTo(62f, 50f) }
+                }
+                canvas.drawPath(head, p)
+                val tray = Path().apply { moveTo(32f, 60f); lineTo(32f, 72f); lineTo(68f, 72f); lineTo(68f, 60f) }
+                canvas.drawPath(tray, p)
+            }
+            else -> {
+                val sheet = Path().apply {
+                    moveTo(34f, 24f); lineTo(56f, 24f); lineTo(68f, 36f); lineTo(68f, 76f); lineTo(34f, 76f); close()
+                    moveTo(56f, 24f); lineTo(56f, 36f); lineTo(68f, 36f)
+                }
+                canvas.drawPath(sheet, p)
+            }
         }
         canvas.restore()
     }

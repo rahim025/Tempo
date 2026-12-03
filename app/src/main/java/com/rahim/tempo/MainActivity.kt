@@ -16,6 +16,7 @@ import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
 import androidx.activity.OnBackPressedCallback
 import android.os.Bundle
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.view.Gravity
 import android.view.View
@@ -23,6 +24,7 @@ import android.view.ViewGroup
 import java.io.File
 import android.webkit.MimeTypeMap
 import android.widget.*
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
@@ -51,6 +53,69 @@ class MainActivity : AppCompatActivity() {
     private var waitingAllFiles = false
     private var refresh: (() -> Unit)? = null
     private var pending: (() -> Unit)? = null
+
+    // ───────── Suppression ─────────
+    private var pendingDelete: List<Item> = emptyList()
+    private val uninstallQueue = ArrayList<Item>()
+
+    /** Photos, vidéos, musique : Android affiche sa propre confirmation avant d'effacer. */
+    private val deleteLauncher = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        if (r.resultCode == RESULT_OK) {
+            pendingDelete.forEach { Sel.items.remove(it.uri) }
+            toast("${pendingDelete.size} fichier(s) supprimé(s)")
+        }
+        pendingDelete = emptyList()
+        if (uninstallQueue.isNotEmpty()) nextUninstall() else show(1)
+    }
+
+    /** Apps : désinstallation une par une (Android demande confirmation pour chaque). */
+    private val uninstallLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { nextUninstall() }
+
+    private fun nextUninstall() {
+        if (uninstallQueue.isEmpty()) { show(1); return }
+        val a = uninstallQueue.removeAt(0)
+        Sel.items.remove(a.uri)
+        try {
+            uninstallLauncher.launch(Intent(Intent.ACTION_DELETE, Uri.parse("package:${a.pkg}")).putExtra(Intent.EXTRA_RETURN_RESULT, true))
+        } catch (e: Exception) { toast("Désinstallation impossible : ${e.message}"); nextUninstall() }
+    }
+
+    private fun deleteSelection() {
+        val list = Sel.items.values.toList()
+        if (list.isEmpty()) return
+        val apps = list.count { it.kind == 3 }
+        val msg = if (apps == list.size) "Ces applications seront désinstallées du téléphone."
+            else "Ces fichiers (${fmt(Sel.total())}) seront effacés du téléphone. Cette action est définitive."
+        styledDialog("Supprimer ${list.size} élément(s) ?", msg, ok = "Supprimer", cancel = "Annuler") { doDelete(list) }.show()
+    }
+
+    private fun doDelete(list: List<Item>) {
+        val media = list.filter { it.kind in 0..2 }
+        var done = 0; var fail = 0
+        list.filter { it.kind == 4 }.forEach { f ->
+            val ok = try {
+                if (f.uri.scheme == "file") File(f.uri.path!!).delete() else contentResolver.delete(f.uri, null, null) > 0
+            } catch (e: Exception) { false }
+            if (ok) { done++; Sel.items.remove(f.uri) } else fail++
+        }
+        uninstallQueue.clear(); uninstallQueue.addAll(list.filter { it.kind == 3 })
+        if (media.isNotEmpty()) {
+            if (Build.VERSION.SDK_INT >= 30) {
+                try {
+                    pendingDelete = media
+                    val pi = MediaStore.createDeleteRequest(contentResolver, media.map { it.uri })
+                    deleteLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+                    if (done > 0) toast("$done fichier(s) supprimé(s)")
+                    return
+                } catch (e: Exception) { pendingDelete = emptyList(); fail += media.size }
+            } else media.forEach { m ->
+                try { if (contentResolver.delete(m.uri, null, null) > 0) { done++; Sel.items.remove(m.uri) } else fail++ } catch (e: Exception) { fail++ }
+            }
+        }
+        if (done > 0) toast("$done fichier(s) supprimé(s)")
+        if (fail > 0) toast("$fail fichier(s) n'ont pas pu être supprimés")
+        if (uninstallQueue.isNotEmpty()) nextUninstall() else show(1)
+    }
 
     private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
         val a = pending; pending = null
@@ -111,7 +176,12 @@ class MainActivity : AppCompatActivity() {
         }
         selText = label("", 14f)
         selBar.addView(selText, LinearLayout.LayoutParams(0, -2, 1f))
-        selBar.addView(pill("Envoyer", true) { sendSelection() })
+        val red = 0xFFF87171.toInt()
+        selBar.addView(pill("Supprimer", false) { deleteSelection() }.apply {
+            textSize = 14f; setPadding(dp(14), dp(10), dp(14), dp(10)); setTextColor(red)
+            background = round(android.graphics.Color.TRANSPARENT, dp(28).toFloat(), dp(2), red)
+        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(8) })
+        selBar.addView(pill("Envoyer", true) { sendSelection() }.apply { textSize = 14f; setPadding(dp(14), dp(10), dp(14), dp(10)) })
         root.addView(selBar)
         navBar = NavBar(this, listOf("Transfert", "Fichiers", "Historique", "Réglages")) { show(it) }
         navBar.jump(lastTab)
@@ -801,18 +871,58 @@ class MainActivity : AppCompatActivity() {
         for (e in list) {
             val d = df.format(Date(e.time))
             if (d != last) { col.addView(label(d, 13f, Pal.mut).apply { setPadding(0, dp(16), 0, dp(6)) }); last = d }
-            val row = LinearLayout(this).apply {
-                gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), dp(10), dp(12), dp(10)); background = round(Pal.card, dp(14).toFloat())
-            }
-            row.addView(label(iconFor(e.name), 24f))
+            val ext = e.name.substringAfterLast('.', "").lowercase()
+            val isImg = ext in setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic")
+            val isVid = ext in setOf("mp4", "mkv", "3gp", "webm")
             val c = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(8), 0) }
             c.addView(label(e.name, 14f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
             c.addView(label("${fmt(e.size)} · ${e.peer} · ${tf.format(Date(e.time))}", 12f, Pal.mut))
-            row.addView(c, LinearLayout.LayoutParams(0, -2, 1f))
-            if (!e.sent) row.addView(label("Ouvrir", 14f, Pal.IND, true).apply { setOnClickListener { open(e) } })
-            col.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+            if (isImg || isVid) {
+                // la photo (ou la vidéo) elle-même, en grand, dans une carte
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(8), dp(8), dp(6))
+                    background = round(Pal.card, dp(20).toFloat(), dp(1), if (Pal.dark) 0xFF232B4D.toInt() else 0xFFDDE2F3.toInt())
+                }
+                val frame = FrameLayout(this)
+                val img = ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    setBackgroundColor(if (Pal.dark) 0xFF0E1329.toInt() else 0xFFE3E7F6.toInt())
+                }
+                roundClip(frame, dp(14))
+                frame.addView(img, FrameLayout.LayoutParams(-1, -1))
+                if (isVid) frame.addView(label("▶", 22f, android.graphics.Color.WHITE).apply {
+                    gravity = Gravity.CENTER
+                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x99000000.toInt()) }
+                }, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.CENTER))
+                frame.setOnClickListener { open(e) }
+                Thumbs.loadBig(this, e.uri, e.name, img)
+                card.addView(frame, LinearLayout.LayoutParams(-1, dp(240)))
+                val meta = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(10), dp(8), dp(6)) }
+                meta.addView(c, LinearLayout.LayoutParams(0, -2, 1f))
+                meta.addView(label("Ouvrir", 14f, Pal.IND, true).apply { setOnClickListener { open(e) } })
+                card.addView(meta)
+                col.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+            } else {
+                val row = LinearLayout(this).apply {
+                    gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), dp(10), dp(12), dp(10)); background = round(Pal.card, dp(14).toFloat())
+                }
+                row.addView(ImageView(this).apply { setImageBitmap(Thumbs.badge(e.name)) }, LinearLayout.LayoutParams(dp(44), dp(44)))
+                row.addView(c, LinearLayout.LayoutParams(0, -2, 1f))
+                if (!e.sent) row.addView(label("Ouvrir", 14f, Pal.IND, true).apply { setOnClickListener { open(e) } })
+                col.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+            }
         }
         return ScrollView(this).apply { addView(col) }
+    }
+
+    /** Coins arrondis qui découpent vraiment l'image (la photo suit la forme de la carte). */
+    private fun roundClip(v: View, r: Int) {
+        v.outlineProvider = object : android.view.ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: android.graphics.Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height, r.toFloat())
+            }
+        }
+        v.clipToOutline = true
     }
 
     private fun open(e: Entry) {
