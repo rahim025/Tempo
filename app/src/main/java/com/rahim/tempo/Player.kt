@@ -159,6 +159,12 @@ fun fmtTime(ms: Int): String { val s = ms / 1000; return "%d:%02d".format(s / 60
 
 /** Lecteur vidéo plein écran aux couleurs de l'appli. */
 class PlayerActivity : AppCompatActivity() {
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        val r = super.dispatchTouchEvent(ev)
+        Fx.watchTap(this, ev)
+        return r
+    }
+
     private lateinit var vv: VideoView
     private lateinit var controls: FrameLayout
     private lateinit var seek: FxSlider

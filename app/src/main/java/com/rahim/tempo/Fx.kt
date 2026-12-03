@@ -44,12 +44,34 @@ object Fx {
         if (id == 0) null else try { BitmapFactory.decodeResource(c.resources, id) } catch (e: Exception) { null }
     }
 
+    private var lastBurst = 0L
+    private var dX = 0f; private var dY = 0f; private var dT = 0L
+
+    /** À appeler depuis dispatchTouchEvent (après super) : un simple appui n'importe où lance une petite explosion,
+     *  sauf si le bouton touché en a déjà lancé une. Un glissement (défilement) n'en lance pas. */
+    fun watchTap(act: Activity, ev: MotionEvent) {
+        if (Store.turbo) return
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { dX = ev.rawX; dY = ev.rawY; dT = android.os.SystemClock.uptimeMillis() }
+            MotionEvent.ACTION_UP -> {
+                val now = android.os.SystemClock.uptimeMillis()
+                val slop = act.dp(12)
+                if (now - dT < 450 && kotlin.math.abs(ev.rawX - dX) < slop && kotlin.math.abs(ev.rawY - dY) < slop && now - lastBurst > 150) {
+                    val decor = act.window.decorView as? ViewGroup ?: return
+                    val d = IntArray(2); decor.getLocationOnScreen(d)
+                    burstAt(decor, ev.rawX - d[0], ev.rawY - d[1], act.dp(26).toFloat(), act.dp(26).toFloat(), null, true, 0.5f)
+                }
+            }
+        }
+    }
+
     fun burst(v: View, word: String? = "don", spikes: Boolean = true, power: Float = 1f) =
         burstAt(v, v.width / 2f, v.height / 2f, v.width.toFloat(), v.height.toFloat(), word, spikes, power)
 
     /** Explosion centrée sur le point (lx, ly) de la vue v, autour d'une zone de taille bw × bh. */
     fun burstAt(v: View, lx: Float, ly: Float, bw: Float, bh: Float, word: String? = null, spikes: Boolean = true, power: Float = 1f) {
         if (Store.turbo) return
+        lastBurst = android.os.SystemClock.uptimeMillis()
         val act = v.context.activity() ?: return
         val actDecor = act.window.decorView as? ViewGroup ?: return
         val own = v.rootView as? ViewGroup

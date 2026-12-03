@@ -1,5 +1,6 @@
 package com.rahim.tempo
 
+import android.view.MotionEvent
 import android.Manifest
 import android.content.Intent
 import android.graphics.drawable.GradientDrawable
@@ -43,6 +44,12 @@ import java.util.Date
 import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        val r = super.dispatchTouchEvent(ev)
+        Fx.watchTap(this, ev)
+        return r
+    }
+
 
     companion object { var lastTab = 0; var fkind = 0; var fcat = -1; var fdir: String? = null; var histSent = false }
 
