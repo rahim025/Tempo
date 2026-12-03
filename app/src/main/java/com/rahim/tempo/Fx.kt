@@ -271,3 +271,86 @@ class SakugaProgress(c: Context, private val key: Any, private val target: Int, 
         for (p in puffs) canvas.drawCircle(x + p[0] * r, cy + p[1] * r + bob * (if (p[0] == 0f) -1 else 1), r * p[2] * 0.92f, fill.apply { alpha = 255 })
     }
 }
+
+/**
+ * Interrupteur « sakuga », dessiné à la main : le bouton se trace en traînée, tape en bout de course avec un rebond,
+ * la piste se remplit d'un coup (dégradé) et カチッ (activé) / シュ (désactivé) claque avec une éclaboussure.
+ * En mode turbo : changement instantané, sans effet.
+ */
+class FxSwitch(c: Context) : View(c) {
+    private var on = false
+    private var pos = 0f          // 0 = gauche (éteint), 1 = droite (allumé), dépasse un peu pendant le rebond
+    private var stretch = 0f      // étirement du bouton pendant le déplacement
+    private var anim: ValueAnimator? = null
+    private var listener: ((View, Boolean) -> Unit)? = null
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rect = RectF()
+    private val tw = c.dp(52); private val th = c.dp(30)
+
+    var isChecked: Boolean
+        get() = on
+        set(v) { set(v, false) }
+
+    fun setOnCheckedChangeListener(l: (View, Boolean) -> Unit) { listener = l }
+
+    init { isClickable = true }
+
+    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(tw, th)
+
+    private fun set(v: Boolean, user: Boolean) {
+        if (v == on) return
+        on = v
+        anim?.cancel()
+        val to = if (v) 1f else 0f
+        if (!user || Store.turbo || !isAttachedToWindow) { pos = to; stretch = 0f; invalidate(); return }
+        val from = pos
+        anim = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 420
+            addUpdateListener {
+                val t = it.animatedValue as Float
+                pos = from + (to - from) * OvershootInterpolator(2.2f).getInterpolation(t)
+                stretch = sin(Math.PI * t).toFloat()
+                invalidate()
+            }
+            addListener(object : AnimatorListenerAdapter() { override fun onAnimationEnd(a: Animator) { stretch = 0f; pos = to; invalidate() } })
+            start()
+        }
+        val word = if (v) "kachi" else "shu"
+        postDelayed({ if (isAttachedToWindow) Fx.burst(this, word) }, 240)
+    }
+
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_UP && ev.x in 0f..width.toFloat() && ev.y in 0f..height.toFloat()) {
+            performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+            set(!on, true)
+            listener?.invoke(this, on)
+        }
+        return true
+    }
+
+    override fun onDetachedFromWindow() { anim?.cancel(); super.onDetachedFromWindow() }
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat(); val h = height.toFloat()
+        // piste éteinte
+        rect.set(0f, 0f, w, h)
+        paint.shader = null; paint.color = Pal.track
+        canvas.drawRoundRect(rect, h, h, paint)
+        // piste « inondée » : le dégradé apparaît avec la position du bouton
+        val flood = pos.coerceIn(0f, 1f)
+        if (flood > 0.01f) {
+            paint.shader = android.graphics.LinearGradient(0f, 0f, w, 0f, Pal.IND, Pal.CY, android.graphics.Shader.TileMode.CLAMP)
+            paint.alpha = (flood * 255).toInt()
+            canvas.drawRoundRect(rect, h, h, paint)
+            paint.shader = null; paint.alpha = 255
+        }
+        // bouton : traînée (étiré) pendant le déplacement
+        val r = h / 2f - context.dp(4)
+        val x0 = h / 2f; val x1 = w - h / 2f
+        val cx = x0 + (x1 - x0) * pos
+        val rx = r * (1f + 0.75f * stretch); val ry = r * (1f - 0.18f * stretch)
+        paint.color = Color.WHITE
+        rect.set(cx - rx, h / 2f - ry, cx + rx, h / 2f + ry)
+        canvas.drawRoundRect(rect, ry, ry, paint)
+    }
+}

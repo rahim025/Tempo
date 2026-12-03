@@ -571,7 +571,7 @@ class MainActivity : AppCompatActivity() {
                     card.addView(label((if (a.sent) "↑ " else "↓ ") + a.name, 14f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
                     val st = when { a.failed -> "Échec"; a.ok -> "Terminé · ${fmt(a.total)} · " + "%.1f".format(a.avg / 1048576) + " Mo/s en moyenne"; else -> "${a.pct}% · ${fmt(a.done)} / ${fmt(a.total)} · " + "%.1f".format(a.speed / 1048576) + " Mo/s" }
                     card.addView(label(st, 12f, if (a.failed) 0xFFF87171.toInt() else Pal.mut))
-                    card.addView(SakugaProgress(this@MainActivity, a, a.pct, a.ok, a.end), LinearLayout.LayoutParams(-1, dp(26)))
+                    card.addView(SakugaProgress(this@MainActivity, a, a.pct, a.ok, a.end), LinearLayout.LayoutParams(-1, dp(46)))
                     list.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
                 }
             }
@@ -1043,20 +1043,20 @@ class MainActivity : AppCompatActivity() {
         prof.addView(pc, LinearLayout.LayoutParams(0, -2, 1f))
         prof.addView(label("›", 22f, Pal.mut))
         col.addView(prof, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
-        col.addView(setRow("Thème sombre", "", SwitchCompat(this).apply {
+        col.addView(setRow("Thème sombre", "", FxSwitch(this).apply {
             isChecked = Pal.dark
-            setOnCheckedChangeListener { sw, v -> Fx.burst(sw, "pon"); Store.dark = v; AppCompatDelegate.setDefaultNightMode(if (v) AppCompatDelegate.MODE_NIGHT_YES else AppCompatDelegate.MODE_NIGHT_NO); recreate() }
+            setOnCheckedChangeListener { _, v -> Store.dark = v; AppCompatDelegate.setDefaultNightMode(if (v) AppCompatDelegate.MODE_NIGHT_YES else AppCompatDelegate.MODE_NIGHT_NO); recreate() }
         }, null))
-        col.addView(setRow("Masquer les petites images", "Images de moins de 50 Ko", SwitchCompat(this).apply {
-            isChecked = Store.hideSmall; setOnCheckedChangeListener { sw, v -> Fx.burst(sw, "pon"); Store.hideSmall = v }
+        col.addView(setRow("Masquer les petites images", "Images de moins de 50 Ko", FxSwitch(this).apply {
+            isChecked = Store.hideSmall; setOnCheckedChangeListener { _, v -> Store.hideSmall = v }
         }, null))
-        col.addView(setRow("Vitesse max (1 téléphone)", "Débit maximal vers un seul appareil. Les DEUX téléphones doivent avoir le même réglage ; décoche pour le mode groupe.", SwitchCompat(this).apply {
+        col.addView(setRow("Vitesse max (1 téléphone)", "Débit maximal vers un seul appareil. Les DEUX téléphones doivent avoir le même réglage ; décoche pour le mode groupe.", FxSwitch(this).apply {
             isChecked = Store.fastMode
-            setOnCheckedChangeListener { sw, v -> Fx.burst(sw, "pon"); Store.fastMode = v; Transfer.stopAll(); toast(if (v) "Mode 1 téléphone (rapide)" else "Mode groupe") }
+            setOnCheckedChangeListener { _, v -> Store.fastMode = v; Transfer.stopAll(); toast(if (v) "Mode 1 téléphone (rapide)" else "Mode groupe") }
         }, null))
-        col.addView(setRow("Mode turbo", "Tout va plus vite : connexion directe 1 téléphone, écran allégé (sans animations), enregistrement accéléré. À activer sur les DEUX téléphones.", SwitchCompat(this).apply {
+        col.addView(setRow("Mode turbo", "Tout va plus vite : connexion directe 1 téléphone, écran allégé (sans animations), enregistrement accéléré. À activer sur les DEUX téléphones.", FxSwitch(this).apply {
             isChecked = Store.turbo
-            setOnCheckedChangeListener { sw, v -> Fx.burst(sw, "pon"); Store.turbo = v; Transfer.stopAll(); toast(if (v) "Mode turbo activé 🔥" else "Mode turbo désactivé"); recreate() }
+            setOnCheckedChangeListener { _, v -> Store.turbo = v; Transfer.stopAll(); toast(if (v) "Mode turbo activé 🔥" else "Mode turbo désactivé"); recreate() }
         }, null))
         val tnames = listOf("Glissement", "Zoom et fondu", "Cascade", "Aucune")
         col.addView(setRow("Animation des onglets", if (Store.turbo) "Désactivée (mode turbo)" else tnames[Store.transition], null) {
