@@ -24,7 +24,7 @@ import kotlin.math.sin
  * pastille dégradé qui glisse avec rebond et s'étire, nom affiché seulement sur l'onglet actif,
  * icône dessinée à la main avec sa propre animation, effet ressort à l'appui + vibration légère.
  */
-class TopTabs(c: Context, private val labels: List<String>, private val onSelect: (Int) -> Unit) : View(c) {
+class TopTabs(c: Context, private val labels: List<String>, private val iconIds: List<Int>? = null, private val onSelect: (Int) -> Unit) : View(c) {
 
     private val n = labels.size
     private var sel = 0
@@ -152,7 +152,7 @@ class TopTabs(c: Context, private val labels: List<String>, private val onSelect
             canvas.translate(icx, icy)
             val sc = press[i] * (1f + 0.06f * p)
             canvas.scale(sc, sc)
-            drawIcon(canvas, i, iconS, prog[i])
+            drawIcon(canvas, iconIds?.get(i) ?: i, iconS, prog[i])
             canvas.restore()
 
             if (p > 0.02f) {
@@ -213,6 +213,26 @@ class TopTabs(c: Context, private val labels: List<String>, private val onSelect
                 path.moveTo(0f, 0f); path.lineTo(0f, s * 0.46f)
                 c.drawPath(path, stroke)
                 c.restore()
+            }
+            5 -> { // Reçu : la flèche descend dans le bac
+                val d = s * 0.1f * k
+                line(0f, -s * 0.36f + d, 0f, s * 0.14f + d, c)
+                path.reset()
+                path.moveTo(-s * 0.2f, -s * 0.06f + d); path.lineTo(0f, s * 0.14f + d); path.lineTo(s * 0.2f, -s * 0.06f + d)
+                c.drawPath(path, stroke)
+                path.reset()
+                path.moveTo(-s * 0.4f, s * 0.12f); path.lineTo(-s * 0.4f, s * 0.38f); path.lineTo(s * 0.4f, s * 0.38f); path.lineTo(s * 0.4f, s * 0.12f)
+                c.drawPath(path, stroke)
+            }
+            6 -> { // Envoyé : la flèche s'envole du bac
+                val d = s * 0.1f * k
+                line(0f, s * 0.2f, 0f, -s * 0.3f - d, c)
+                path.reset()
+                path.moveTo(-s * 0.2f, -s * 0.1f - d); path.lineTo(0f, -s * 0.3f - d); path.lineTo(s * 0.2f, -s * 0.1f - d)
+                c.drawPath(path, stroke)
+                path.reset()
+                path.moveTo(-s * 0.4f, s * 0.12f); path.lineTo(-s * 0.4f, s * 0.38f); path.lineTo(s * 0.4f, s * 0.38f); path.lineTo(s * 0.4f, s * 0.12f)
+                c.drawPath(path, stroke)
             }
             else -> { // Fichiers : dossier, une page en sort
                 path.reset()

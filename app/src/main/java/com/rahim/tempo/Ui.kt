@@ -15,12 +15,19 @@ import android.view.animation.DecelerateInterpolator
 
 object Pal {
     var dark = true
-    val bg get() = if (dark) 0xFF080B16.toInt() else 0xFFF4F6FD.toInt()
-    val card get() = if (dark) 0xFF141A33.toInt() else 0xFFFFFFFF.toInt()
-    val ink get() = if (dark) 0xFFE8ECFF.toInt() else 0xFF111633.toInt()
-    val mut get() = if (dark) 0xFF8D96B8.toInt() else 0xFF5B6385.toInt()
-    val IND = 0xFF6366F1.toInt()
-    val CY = 0xFF22D3EE.toInt()
+    /** Mode turbo : toute l'appli passe en rouge feu. */
+    private val t get() = Store.turbo
+    val bg get() = if (t) (if (dark) 0xFF1A0605.toInt() else 0xFFFFF1ED.toInt()) else if (dark) 0xFF080B16.toInt() else 0xFFF4F6FD.toInt()
+    val card get() = if (t) (if (dark) 0xFF2C0E0A.toInt() else 0xFFFFFFFF.toInt()) else if (dark) 0xFF141A33.toInt() else 0xFFFFFFFF.toInt()
+    val ink get() = if (t) (if (dark) 0xFFFFEDE8.toInt() else 0xFF3A0B05.toInt()) else if (dark) 0xFFE8ECFF.toInt() else 0xFF111633.toInt()
+    val mut get() = if (t) (if (dark) 0xFFD39A92.toInt() else 0xFF8A4A42.toInt()) else if (dark) 0xFF8D96B8.toInt() else 0xFF5B6385.toInt()
+    val IND get() = if (t) 0xFFE8200C.toInt() else 0xFF6366F1.toInt()
+    val CY get() = if (t) 0xFFFF7A00.toInt() else 0xFF22D3EE.toInt()
+    /** Bordures, pistes de barres, champs de saisie, fond de sélection (suivent le mode turbo). */
+    val line get() = if (t) (if (dark) 0xFF4A1A12.toInt() else 0xFFFFCFC4.toInt()) else if (dark) 0xFF232B4D.toInt() else 0xFFDDE2F3.toInt()
+    val track get() = if (t) (if (dark) 0xFF4A1A12.toInt() else 0xFFFFD9CF.toInt()) else if (dark) 0xFF232B4D.toInt() else 0xFFE3E7F6.toInt()
+    val field get() = if (t) (if (dark) 0xFF220806.toInt() else 0xFFFFE6E0.toInt()) else if (dark) 0xFF0E1329.toInt() else 0xFFF1F3FB.toInt()
+    val tint get() = (IND and 0xFFFFFF) or 0x22000000
 }
 
 fun Context.dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
@@ -135,7 +142,7 @@ fun Context.storageCard(): View {
     val t = Storage.total; val frac = (Storage.used.toFloat() / t).coerceIn(0.01f, 1f)
     val card = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(16), dp(18), dp(18))
-        background = round(Pal.card, dp(20).toFloat(), dp(1), if (Pal.dark) 0xFF232B4D.toInt() else 0xFFDDE2F3.toInt())
+        background = round(Pal.card, dp(20).toFloat(), dp(1), Pal.line)
     }
     card.addView(label("Stockage du téléphone", 16f, bold = true))
     // deux gros chiffres bien visibles : ce qui est utilisé ET ce qui reste
@@ -148,7 +155,7 @@ fun Context.storageCard(): View {
     stats.addView(stat("Utilisé", fmt(Storage.used), Pal.IND), LinearLayout.LayoutParams(0, -2, 1f))
     stats.addView(stat("Libre (il reste)", fmt(Storage.free), Pal.CY), LinearLayout.LayoutParams(0, -2, 1f))
     card.addView(stats, LinearLayout.LayoutParams(-1, -2))
-    val bar = LinearLayout(this).apply { background = round(if (Pal.dark) 0xFF232B4D.toInt() else 0xFFE3E7F6.toInt(), dp(5).toFloat()) }
+    val bar = LinearLayout(this).apply { background = round(Pal.track, dp(5).toFloat()) }
     val fill = View(this).apply { background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Pal.IND, Pal.CY)).apply { cornerRadius = dp(5).toFloat() } }
     val rest = View(this)
     bar.addView(fill, LinearLayout.LayoutParams(0, -1, 0.001f)); bar.addView(rest, LinearLayout.LayoutParams(0, -1, 1f))
@@ -201,7 +208,7 @@ fun android.app.Activity.styledDialog(title: String, msg: String? = null, body: 
     ok: String = "OK", cancel: String? = "Annuler", dismissOnOk: Boolean = true, onCancel: () -> Unit = {}, onOk: () -> Unit): android.app.Dialog {
     val box = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(22), dp(22), dp(18))
-        background = round(Pal.card, dp(26).toFloat(), dp(1), if (Pal.dark) 0xFF2A3358.toInt() else 0xFFDDE2F3.toInt())
+        background = round(Pal.card, dp(26).toFloat(), dp(1), Pal.line)
     }
     box.addView(label(title, 20f, bold = true))
     if (msg != null) box.addView(label(msg, 14f, Pal.mut).apply { setPadding(0, dp(10), 0, 0) })

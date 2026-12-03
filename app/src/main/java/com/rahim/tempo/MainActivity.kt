@@ -89,9 +89,32 @@ class MainActivity : AppCompatActivity() {
         styledDialog("Supprimer ${list.size} élément(s) ?", msg, ok = "Supprimer", cancel = "Annuler") { doDelete(list) }.show()
     }
 
+    /** Avec « accès à tous les fichiers », on efface directement : plus de fenêtre de confirmation Android. */
+    private fun deleteDirect(item: Item): Boolean {
+        return try {
+            var path: String? = null
+            contentResolver.query(item.uri, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)?.use { c ->
+                if (c.moveToFirst()) path = c.getString(0)
+            }
+            val f = path?.let { p -> File(p) } ?: return false
+            val ok = !f.exists() || f.delete()
+            if (ok) {
+                try { contentResolver.delete(item.uri, null, null) } catch (e: Exception) {}
+                android.media.MediaScannerConnection.scanFile(this, arrayOf(f.absolutePath), null, null)
+            }
+            ok
+        } catch (e: Exception) { false }
+    }
+
     private fun doDelete(list: List<Item>) {
-        val media = list.filter { it.kind in 0..2 }
-        var done = 0; var fail = 0
+        var media = list.filter { it.kind in 0..2 }
+        var direct = 0
+        if (Cats.hasAll()) {
+            val rest = ArrayList<Item>()
+            media.forEach { if (deleteDirect(it)) { direct++; Sel.items.remove(it.uri) } else rest.add(it) }
+            media = rest
+        }
+        var done = direct; var fail = 0
         list.filter { it.kind == 4 }.forEach { f ->
             val ok = try {
                 if (f.uri.scheme == "file") File(f.uri.path!!).delete() else contentResolver.delete(f.uri, null, null) > 0
@@ -219,6 +242,12 @@ class MainActivity : AppCompatActivity() {
         miniTick.post(miniRun)
         show(lastTab)
         if (savedInstanceState == null) Updater.check(this, false)
+        if (savedInstanceState == null && !Store.askedPerms) {
+            Store.askedPerms = true
+            val all = if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO)
+                else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+            withPerms(all) { if (Build.VERSION.SDK_INT >= 30 && !Cats.hasAll()) askAllFiles() }
+        }
     }
 
     override fun onResume() {
@@ -358,7 +387,7 @@ class MainActivity : AppCompatActivity() {
         mini = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; visibility = View.GONE
             setPadding(dp(16), dp(10), dp(8), dp(4))
-            background = round(Pal.card, dp(24).toFloat(), dp(1), if (Pal.dark) 0xFF2A3358.toInt() else 0xFFDDE2F3.toInt())
+            background = round(Pal.card, dp(24).toFloat(), dp(1), Pal.line)
         }
         miniTitle = label("", 14f, Pal.ink, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
         miniSub = label("", 11f, Pal.mut)
@@ -498,7 +527,7 @@ class MainActivity : AppCompatActivity() {
                 val qc = LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
                     setPadding(dp(18), dp(16), dp(18), dp(16))
-                    background = round(Pal.card, dp(20).toFloat(), dp(1), if (Pal.dark) 0xFF232B4D.toInt() else 0xFFDDE2F3.toInt())
+                    background = round(Pal.card, dp(20).toFloat(), dp(1), Pal.line)
                 }
                 qc.addView(label("Code QR de connexion", 16f, bold = true))
                 qc.addView(View(this@MainActivity).apply {
@@ -516,7 +545,7 @@ class MainActivity : AppCompatActivity() {
             if (t.found.isEmpty() && t.active.isEmpty() && t.queue.isEmpty() && t.mode == 0 && t.connected.isEmpty()) {
                 val g = LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(16), dp(18), dp(16))
-                    background = round(Pal.card, dp(20).toFloat(), dp(1), if (Pal.dark) 0xFF232B4D.toInt() else 0xFFDDE2F3.toInt())
+                    background = round(Pal.card, dp(20).toFloat(), dp(1), Pal.line)
                 }
                 g.addView(label("Comment ça marche", 16f, bold = true))
                 listOf("1  Choisis tes fichiers dans l'onglet Fichiers", "2  Appuie sur Envoyer : un code QR s'affiche", "3  Sur l'autre téléphone, appuie sur Recevoir et scanne ce code", "4  Les fichiers reçus vont dans Téléchargements/Tempo")
@@ -706,7 +735,7 @@ class MainActivity : AppCompatActivity() {
         }
         card.addView(label("Mémoire du téléphone", 16f, bold = true))
         card.addView(label("${fmt(used)} utilisés sur ${fmt(total)}", 13f, Pal.mut).apply { setPadding(0, dp(2), 0, dp(12)) })
-        val bar = LinearLayout(this).apply { background = round(if (Pal.dark) 0xFF232B4D.toInt() else 0xFFE3E7F6.toInt(), dp(5).toFloat()) }
+        val bar = LinearLayout(this).apply { background = round(Pal.track, dp(5).toFloat()) }
         val fill = View(this).apply {
             background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Pal.IND, Pal.CY)).apply { cornerRadius = dp(5).toFloat() }
         }
@@ -860,14 +889,27 @@ class MainActivity : AppCompatActivity() {
     // ───────── Historique ─────────
     private fun historyScreen(): View {
         val col = screen("Historique")
-        val toggle = LinearLayout(this).apply { setPadding(0, dp(12), 0, dp(4)) }
-        toggle.addView(pill("↓ Reçu", !histSent) { histSent = false; show(2) }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
-        toggle.addView(pill("↑ Envoyé", histSent) { histSent = true; show(2) }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(6) })
-        col.addView(toggle)
-        val list = Store.history().filter { it.sent == histSent }
-        if (list.isEmpty()) col.addView(emptyState(if (histSent) "📤" else "📥",
-            if (histSent) "Aucun fichier envoyé" else "Aucun fichier reçu",
-            if (histSent) "Les fichiers que tu envoies apparaîtront ici." else "Les fichiers reçus apparaîtront ici, et restent dans Téléchargements/Tempo."))
+        val body = FrameLayout(this)
+        var shown = if (histSent) 1 else 0
+        // mêmes onglets animés que Fichiers : la pastille glisse, le contenu change avec l'animation choisie
+        val tabs = TopTabs(this, listOf("Reçu", "Envoyé"), listOf(5, 6)) { i ->
+            val dir = if (i > shown) 1 else -1
+            shown = i; histSent = i == 1
+            transit(body, historyBody(histSent), dir)
+        }
+        tabs.jump(shown)
+        col.addView(tabs, LinearLayout.LayoutParams(-1, dp(54)).apply { setMargins(dp(4), dp(12), dp(4), dp(8)) })
+        body.addView(historyBody(histSent))
+        col.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
+        return col
+    }
+
+    private fun historyBody(sent: Boolean): View {
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val list = Store.history().filter { it.sent == sent }
+        if (list.isEmpty()) col.addView(emptyState(if (sent) "📤" else "📥",
+            if (sent) "Aucun fichier envoyé" else "Aucun fichier reçu",
+            if (sent) "Les fichiers que tu envoies apparaîtront ici." else "Les fichiers reçus apparaîtront ici, et restent dans Téléchargements/Tempo."))
         val df = SimpleDateFormat("d MMM yyyy", Locale.getDefault())
         val tf = SimpleDateFormat("HH:mm", Locale.getDefault())
         var last = ""
@@ -884,12 +926,12 @@ class MainActivity : AppCompatActivity() {
                 // la photo (ou la vidéo) elle-même, en grand, dans une carte
                 val card = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(8), dp(8), dp(6))
-                    background = round(Pal.card, dp(20).toFloat(), dp(1), if (Pal.dark) 0xFF232B4D.toInt() else 0xFFDDE2F3.toInt())
+                    background = round(Pal.card, dp(20).toFloat(), dp(1), Pal.line)
                 }
                 val frame = FrameLayout(this)
                 val img = ImageView(this).apply {
                     scaleType = ImageView.ScaleType.CENTER_CROP
-                    setBackgroundColor(if (Pal.dark) 0xFF0E1329.toInt() else 0xFFE3E7F6.toInt())
+                    setBackgroundColor(Pal.field)
                 }
                 roundClip(frame, dp(14))
                 frame.addView(img, FrameLayout.LayoutParams(-1, -1))
@@ -978,7 +1020,7 @@ class MainActivity : AppCompatActivity() {
         val et = EditText(this).apply {
             setText(Store.deviceName); setSelection(text.length); hint = "Nom de l'appareil"
             setTextColor(Pal.ink); setHintTextColor(Pal.mut); textSize = 16f; maxLines = 1; inputType = InputType.TYPE_CLASS_TEXT
-            background = round(if (Pal.dark) 0xFF0E1329.toInt() else 0xFFF1F3FB.toInt(), dp(26).toFloat())
+            background = round(Pal.field, dp(26).toFloat())
             setPadding(dp(20), dp(12), dp(20), dp(12))
         }
         body.addView(et, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
@@ -994,7 +1036,7 @@ class MainActivity : AppCompatActivity() {
         col.addView(storageCard(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
         val prof = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), dp(12), dp(14), dp(12))
-            background = round(Pal.card, dp(20).toFloat(), dp(1), if (Pal.dark) 0xFF232B4D.toInt() else 0xFFDDE2F3.toInt())
+            background = round(Pal.card, dp(20).toFloat(), dp(1), Pal.line)
             setOnClickListener { editProfile() }
         }
         pressable(prof)
@@ -1017,7 +1059,7 @@ class MainActivity : AppCompatActivity() {
         }, null))
         col.addView(setRow("Mode turbo", "Tout va plus vite : connexion directe 1 téléphone, écran allégé (sans animations), enregistrement accéléré. À activer sur les DEUX téléphones.", SwitchCompat(this).apply {
             isChecked = Store.turbo
-            setOnCheckedChangeListener { _, v -> Store.turbo = v; Transfer.stopAll(); toast(if (v) "Mode turbo activé" else "Mode turbo désactivé"); show(3) }
+            setOnCheckedChangeListener { _, v -> Store.turbo = v; Transfer.stopAll(); toast(if (v) "Mode turbo activé 🔥" else "Mode turbo désactivé"); recreate() }
         }, null))
         val tnames = listOf("Glissement", "Zoom et fondu", "Cascade", "Aucune")
         col.addView(setRow("Animation des onglets", if (Store.turbo) "Désactivée (mode turbo)" else tnames[Store.transition], null) {
@@ -1027,7 +1069,7 @@ class MainActivity : AppCompatActivity() {
                 val sel = i == Store.transition
                 list.addView(label(n, 16f, if (sel) Pal.IND else Pal.ink, sel).apply {
                     setPadding(dp(16), dp(13), dp(16), dp(13))
-                    background = round(if (sel) 0x226366F1 else android.graphics.Color.TRANSPARENT, dp(16).toFloat(), if (sel) dp(2) else 0, Pal.IND)
+                    background = round(if (sel) Pal.tint else android.graphics.Color.TRANSPARENT, dp(16).toFloat(), if (sel) dp(2) else 0, Pal.IND)
                     setOnClickListener { Store.transition = i; dlg?.dismiss(); show(3) }
                 }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
             }

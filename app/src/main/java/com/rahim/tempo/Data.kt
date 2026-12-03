@@ -54,6 +54,9 @@ object Store {
     var fastMode: Boolean
         get() = sp.getBoolean("fast", true)
         set(v) { sp.edit().putBoolean("fast", v).apply() }
+    var askedPerms: Boolean
+        get() = sp.getBoolean("askedPerms", false)
+        set(v) { sp.edit().putBoolean("askedPerms", v).apply() }
     var turbo: Boolean
         get() = sp.getBoolean("turbo", false)
         set(v) { sp.edit().putBoolean("turbo", v).apply() }
