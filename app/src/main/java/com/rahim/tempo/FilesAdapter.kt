@@ -77,7 +77,7 @@ class FilesAdapter(private val ctx: Context, private val grid: Boolean, private 
         ctx.setCheck(h.chk, Sel.has(it), ins)
         val toggle = {
             val p = h.bindingAdapterPosition
-            if (p >= 0) { Sel.toggle(data[p]); ctx.setCheck(h.chk, Sel.has(data[p]), ins); onSel() }
+            if (p >= 0) { Sel.toggle(data[p]); val on = Sel.has(data[p]); ctx.setCheck(h.chk, on, ins); if (on) Fx.checkPop(h.chk); onSel() }
             Unit
         }
         if (onOpen != null) {

@@ -369,7 +369,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var mini: LinearLayout
     private lateinit var miniTitle: TextView
     private lateinit var miniSub: TextView
-    private lateinit var miniSeek: SeekBar
+    private lateinit var miniSeek: FxSlider
     private lateinit var miniPlay: GlyphBtn
     private var miniDrag = false
     private val miniTick = android.os.Handler(android.os.Looper.getMainLooper())
@@ -400,18 +400,11 @@ class MainActivity : AppCompatActivity() {
         row.addView(miniPlay, LinearLayout.LayoutParams(dp(44), dp(44)).apply { setMargins(dp(4), 0, dp(4), 0) })
         row.addView(GlyphBtn(this, 3).apply { setOnClickListener { MusicPlayer.next(this@MainActivity) } }, LinearLayout.LayoutParams(dp(38), dp(38)))
         row.addView(GlyphBtn(this, 4, false, Pal.mut).apply { setOnClickListener { MusicPlayer.stop() } }, LinearLayout.LayoutParams(dp(34), dp(34)))
-        miniSeek = SeekBar(this).apply {
-            progressTintList = android.content.res.ColorStateList.valueOf(Pal.CY)
-            thumbTintList = android.content.res.ColorStateList.valueOf(Pal.IND)
-            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(if (Pal.dark) 0x33FFFFFF else 0x22000000)
-            setPadding(0, 0, dp(8), 0)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: SeekBar, p: Int, user: Boolean) {}
-                override fun onStartTrackingTouch(sb: SeekBar) { miniDrag = true }
-                override fun onStopTrackingTouch(sb: SeekBar) { miniDrag = false; MusicPlayer.seekTo(sb.progress) }
-            })
+        miniSeek = FxSlider(this).apply {
+            onStart = { miniDrag = true }
+            onStop = { p -> miniDrag = false; MusicPlayer.seekTo(p) }
         }
-        mini.addView(row); mini.addView(miniSeek, LinearLayout.LayoutParams(-1, dp(22)))
+        mini.addView(row); mini.addView(miniSeek, LinearLayout.LayoutParams(-1, dp(34)))
     }
 
     private fun updateMini() {

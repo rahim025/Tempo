@@ -44,17 +44,27 @@ object Fx {
         if (id == 0) null else try { BitmapFactory.decodeResource(c.resources, id) } catch (e: Exception) { null }
     }
 
-    fun burst(v: View, word: String? = "don", spikes: Boolean = true) {
+    fun burst(v: View, word: String? = "don", spikes: Boolean = true, power: Float = 1f) =
+        burstAt(v, v.width / 2f, v.height / 2f, v.width.toFloat(), v.height.toFloat(), word, spikes, power)
+
+    /** Explosion centrée sur le point (lx, ly) de la vue v, autour d'une zone de taille bw × bh. */
+    fun burstAt(v: View, lx: Float, ly: Float, bw: Float, bh: Float, word: String? = null, spikes: Boolean = true, power: Float = 1f) {
         if (Store.turbo) return
         val act = v.context.activity() ?: return
         val decor = act.window.decorView as? ViewGroup ?: return
         val a = IntArray(2); val b = IntArray(2)
         v.getLocationInWindow(a); decor.getLocationInWindow(b)
-        val cx = (a[0] - b[0]) + v.width / 2f
-        val cy = (a[1] - b[1]) + v.height / 2f
-        val bv = BurstView(act, cx, cy, v.width.toFloat(), v.height.toFloat(), word?.let { sfxBitmap(act, it) }, spikes)
+        val bv = BurstView(act, (a[0] - b[0]) + lx, (a[1] - b[1]) + ly, bw, bh, word?.let { sfxBitmap(act, it) }, spikes, power)
         decor.addView(bv, ViewGroup.LayoutParams(-1, -1))
         bv.play { decor.removeView(bv) }
+    }
+
+    /** Case cochée : le rond saute en ressort et des éclats partent autour. */
+    fun checkPop(v: View) {
+        if (Store.turbo) return
+        v.scaleX = 0.55f; v.scaleY = 0.55f
+        v.animate().scaleX(1f).scaleY(1f).setDuration(380).setInterpolator(OvershootInterpolator(3.5f)).start()
+        burst(v, null, true, 0.5f)
     }
 
     private var toastView: View? = null
@@ -113,7 +123,7 @@ object Fx {
 }
 
 class BurstView(c: Context, private val cx: Float, private val cy: Float, private val bw: Float, private val bh: Float,
-                private val sfx: Bitmap? = null, private val spikes: Boolean = true) : View(c) {
+                private val sfx: Bitmap? = null, private val spikes: Boolean = true, private val power: Float = 1f) : View(c) {
     private val dst = RectF()
     private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private var t = 0f
@@ -139,7 +149,7 @@ class BurstView(c: Context, private val cx: Float, private val cy: Float, privat
 
         // 12 pointes qui jaillissent du contour du bouton
         val n = 12
-        val len = context.dp(30) * e
+        val len = context.dp(30) * e * power
         fill.color = lavender; fill.alpha = (fade * 255).toInt()
         line.color = Pal.IND; line.alpha = (fade * 255).toInt()
         if (spikes) for (k in 0 until n) {
@@ -156,8 +166,8 @@ class BurstView(c: Context, private val cx: Float, private val cy: Float, privat
 
         // 4 nuages de fumée aux coins, qui grossissent en s'éloignant
         val dx = bw / 2f * 0.85f; val dy = bh / 2f * 0.8f
-        val drift = context.dp(20) * e
-        val r = context.dp(6) + context.dp(11) * e
+        val drift = context.dp(20) * e * power
+        val r = (context.dp(6) + context.dp(11) * e) * power
         fill.color = Color.WHITE; fill.alpha = (fade * 235).toInt()
         line.color = Pal.CY; line.alpha = (fade * 255).toInt()
         for ((sx, sy) in listOf(-1 to -1, 1 to -1, 1 to 1, -1 to 1)) {
@@ -371,5 +381,92 @@ class FxSwitch(c: Context) : View(c) {
         paint.color = Color.WHITE
         rect.set(cx - rx, h / 2f - ry, cx + rx, h / 2f + ry)
         canvas.drawRoundRect(rect, ry, ry, paint)
+    }
+}
+
+/**
+ * Curseur « sakuga » : le bouton s'étire en goutte et traîne derrière ton doigt (ressort), des petits nuages se
+ * forment quand tu glisses vite, et une mini-explosion part quand tu relâches. En mode turbo : curseur simple.
+ */
+class FxSlider(c: Context) : View(c) {
+    var max = 100
+    private var p = 0
+    var progress: Int
+        get() = p
+        set(v) {
+            p = v.coerceIn(0, max.coerceAtLeast(1))
+            if (!dragging) { targetX = xFor(frac()); if (Store.turbo || width == 0) x = targetX; invalidate() }
+        }
+    var onStart: (() -> Unit)? = null
+    var onStop: ((Int) -> Unit)? = null
+
+    private var x = 0f; private var vel = 0f; private var targetX = 0f
+    private var dragging = false
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = c.dp(2).toFloat() }
+    private val rect = RectF()
+    private val pad = c.dp(14).toFloat()
+
+    private fun frac() = if (max <= 0) 0f else p.toFloat() / max
+    private fun xFor(f: Float) = pad + (width - 2 * pad) * f
+
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { targetX = xFor(frac()); x = targetX }
+
+    private fun moveTo(px: Float) {
+        val f = ((px - pad) / (width - 2 * pad)).coerceIn(0f, 1f)
+        p = (f * max).toInt(); targetX = xFor(f)
+        if (Store.turbo) x = targetX
+        invalidate()
+    }
+
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { dragging = true; parent?.requestDisallowInterceptTouchEvent(true); onStart?.invoke(); moveTo(ev.x) }
+            MotionEvent.ACTION_MOVE -> moveTo(ev.x)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                dragging = false; invalidate()
+                onStop?.invoke(p)
+                if (ev.actionMasked == MotionEvent.ACTION_UP) Fx.burstAt(this, targetX, height / 2f, context.dp(18).toFloat(), context.dp(18).toFloat(), null, true, 0.55f)
+            }
+        }
+        return true
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat(); val cy = height / 2f
+        val th = context.dp(6).toFloat()
+        rect.set(pad, cy - th / 2f, w - pad, cy + th / 2f)
+        paint.shader = null; paint.color = Pal.track
+        canvas.drawRoundRect(rect, th, th, paint)
+        if (x > pad) {
+            rect.set(pad, cy - th / 2f, x, cy + th / 2f)
+            paint.shader = android.graphics.LinearGradient(pad, 0f, w - pad, 0f, Pal.IND, Pal.CY, android.graphics.Shader.TileMode.CLAMP)
+            canvas.drawRoundRect(rect, th, th, paint)
+            paint.shader = null
+        }
+        val stretch = if (Store.turbo) 0f else (kotlin.math.abs(vel) / context.dp(10)).coerceIn(0f, 1f)
+        val r = context.dp(9) * (if (dragging) 1.15f else 1f)
+        // petits nuages derrière le bouton quand ça va vite
+        if (stretch > 0.35f) {
+            val dir = if (vel > 0) -1f else 1f
+            paint.color = Color.WHITE; ring.color = Pal.CY; ring.alpha = (stretch * 255).toInt()
+            for (k in 1..3) {
+                val px = x + dir * (r * (1f + 0.9f * stretch) + k * context.dp(7))
+                val pr = context.dp(4) * stretch * (1.1f - k * 0.18f)
+                canvas.drawCircle(px, cy - (k % 2) * context.dp(2), pr, paint)
+                canvas.drawCircle(px, cy - (k % 2) * context.dp(2), pr, ring)
+            }
+        }
+        // bouton en goutte
+        val rx = r * (1f + 1.0f * stretch); val ry = r * (1f - 0.3f * stretch)
+        rect.set(x - rx, cy - ry, x + rx, cy + ry)
+        paint.color = Color.WHITE; ring.color = Pal.IND; ring.alpha = 255
+        canvas.drawRoundRect(rect, ry, ry, paint); canvas.drawRoundRect(rect, ry, ry, ring)
+        // ressort : le bouton rattrape sa cible avec un petit rebond
+        if (!Store.turbo) {
+            vel += (targetX - x) * 0.18f; vel *= 0.72f; x += vel
+            if (kotlin.math.abs(targetX - x) > 0.4f || kotlin.math.abs(vel) > 0.4f) postInvalidateOnAnimation()
+            else { x = targetX; vel = 0f }
+        }
     }
 }
