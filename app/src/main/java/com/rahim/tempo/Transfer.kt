@@ -93,7 +93,57 @@ object Transfer {
             try { onChange?.invoke() } catch (e: Throwable) { onMessage?.invoke("Erreur d'affichage : ${e.message}") }
         }, if (active.values.any { !it.ok && !it.failed }) 500L else 150L)
     }
-    private fun say(s: String) = onMessage?.invoke(s)
+    private fun say(s: String) = main.post { onMessage?.invoke(s) }
+    /** Appelés par FastLink (depuis un thread de travail). */
+    fun refresh() = main.post { changed() }
+    fun register(id: Long, a: Active) { main.post { active[id] = a; changed() } }
+    private fun sendControl(id: String, text: String) {
+        try { client.sendPayload(id, Payload.fromBytes(text.toByteArray(Charsets.UTF_8))) } catch (e: Throwable) { }
+    }
+
+    // ── liaison rapide (Wi-Fi Direct + TCP), avec retour automatique sur Nearby ──
+    private var fastBusy = false
+    private var fastFail = false
+    private val fastQueue = ArrayList<Item>()
+
+    private fun dispatch(items: List<Item>) {
+        if (items.isEmpty()) return
+        if (!fastFail && FastLink.supported && connected.size == 1 && link != BandwidthInfo.Quality.HIGH) {
+            if (fastBusy) { fastQueue.addAll(items); return }
+            fastSend(items)
+        } else items.forEach { sendItem(it) }
+    }
+
+    private fun fastSend(items: List<Item>) {
+        fastBusy = true
+        val peerId = connected.keys.first()
+        val peerName = connected[peerId] ?: peerId
+        say("Préparation de la liaison rapide…")
+        FastLink.send(app, items, peerName,
+            offer = { ssid, pass -> main.post { sendControl(peerId, "TPL|OFFER|$ssid|$pass|${FastLink.PORT}") } },
+            notify = { say(it) }) { rest ->
+            main.post {
+                fastBusy = false
+                if (rest.isNotEmpty()) {
+                    fastFail = true
+                    say("Liaison rapide indisponible : envoi standard")
+                    if (connected.isEmpty()) queue.addAll(rest) else rest.forEach { sendItem(it) }
+                }
+                val q = fastQueue.toList(); fastQueue.clear()
+                if (q.isNotEmpty()) { if (connected.isEmpty()) queue.addAll(q) else dispatch(q) }
+                changed()
+            }
+        }
+    }
+
+    private fun control(id: String, txt: String) {
+        val p = txt.split("|", limit = 5)
+        when (p.getOrNull(1)) {
+            "OFFER" -> if (p.size >= 5) FastLink.receive(app, p[2], p[3], p[4].toIntOrNull() ?: FastLink.PORT, connected[id] ?: id,
+                notify = { say(it) }, fail = { main.post { sendControl(id, "TPL|FAIL") } })
+            "FAIL" -> FastLink.cancel()
+        }
+    }
 
     /** Celui qui ENVOIE se rend visible : l'autre téléphone, qui appuie sur Recevoir, le trouve tout seul. */
     fun advertise() {
@@ -142,14 +192,14 @@ object Transfer {
     fun stopAll() {
         client.stopAllEndpoints(); client.stopAdvertising(); client.stopDiscovery()
         connected.clear(); found.clear(); queue.clear(); incoming.clear(); finished.clear(); mode = 0
-        outgoing.clear(); tried.clear(); connecting.clear(); releaseLocks()
+        outgoing.clear(); tried.clear(); connecting.clear(); releaseLocks(); FastLink.cancel(); fastBusy = false; fastFail = false; fastQueue.clear()
         changed()
     }
 
     fun clearDone() { active.entries.removeAll { it.value.ok || it.value.failed }; changed() }
 
     fun send(items: List<Item>) {
-        if (connected.isEmpty()) { queue.addAll(items); changed() } else items.forEach { sendItem(it) }
+        if (connected.isEmpty()) { queue.addAll(items); changed() } else dispatch(items)
     }
 
     private fun sendItem(item: Item) {
@@ -227,7 +277,7 @@ object Transfer {
                 tried.clear()
                 say("Connecté à ${connected[id]}")
                 val q = queue.toList(); queue.clear()
-                q.forEach { sendItem(it) }
+                dispatch(q)
             } else say("Connexion refusée ou échouée")
             changed()
             } catch (e: Throwable) { say("Erreur après connexion : ${e.message}") }
@@ -255,7 +305,9 @@ object Transfer {
         override fun onPayloadReceived(id: String, payload: Payload) {
             try { when (payload.type) {
                 Payload.Type.BYTES -> {
-                    val p = String(payload.asBytes() ?: return, Charsets.UTF_8).split(":", limit = 3)
+                    val txt = String(payload.asBytes() ?: return, Charsets.UTF_8)
+                    if (txt.startsWith("TPL|")) { control(id, txt); return }
+                    val p = txt.split(":", limit = 3)
                     if (p.size < 3) return
                     val pid = p[0].toLongOrNull() ?: return
                     active[pid] = Active(p[2], p[1].toLongOrNull() ?: 0L, false, connected[id] ?: id)
