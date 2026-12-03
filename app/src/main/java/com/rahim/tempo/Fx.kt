@@ -7,7 +7,12 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.RectF
+import android.view.Gravity
+import android.widget.TextView
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
@@ -32,7 +37,14 @@ object Fx {
         return null
     }
 
-    fun burst(v: View) {
+    private val words = HashMap<String, Bitmap?>()
+    /** Lettrage manga (ドン!, ポン, ズザッ…), peint par les auteurs de sakuga-vfx (MIT), avec un contour blanc. */
+    private fun sfxBitmap(c: Context, name: String): Bitmap? = words.getOrPut(name) {
+        val id = c.resources.getIdentifier("sfx_$name", "drawable", c.packageName)
+        if (id == 0) null else try { BitmapFactory.decodeResource(c.resources, id) } catch (e: Exception) { null }
+    }
+
+    fun burst(v: View, word: String? = "don", spikes: Boolean = true) {
         if (Store.turbo) return
         val act = v.context.activity() ?: return
         val decor = act.window.decorView as? ViewGroup ?: return
@@ -40,9 +52,46 @@ object Fx {
         v.getLocationInWindow(a); decor.getLocationInWindow(b)
         val cx = (a[0] - b[0]) + v.width / 2f
         val cy = (a[1] - b[1]) + v.height / 2f
-        val bv = BurstView(act, cx, cy, v.width.toFloat(), v.height.toFloat())
+        val bv = BurstView(act, cx, cy, v.width.toFloat(), v.height.toFloat(), word?.let { sfxBitmap(act, it) }, spikes)
         decor.addView(bv, ViewGroup.LayoutParams(-1, -1))
         bv.play { decor.removeView(bv) }
+    }
+
+    private var toastView: View? = null
+
+    /** Message « sakuga » : il arrive en traînée, atterrit dans la poussière avec ズザッ, repart en rétrécissant. */
+    fun toast(act: Activity, msg: String) {
+        val decor = act.window.decorView as? ViewGroup
+        if (Store.turbo || decor == null) { android.widget.Toast.makeText(act, msg, android.widget.Toast.LENGTH_SHORT).show(); return }
+        toastView?.let { it.animate().cancel(); (it.parent as? ViewGroup)?.removeView(it) }
+        val tv = TextView(act).apply {
+            text = msg; textSize = 14f; setTextColor(Pal.ink); gravity = Gravity.CENTER
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(act.dp(20), act.dp(12), act.dp(20), act.dp(12))
+            background = round(Pal.card, act.dp(22).toFloat(), act.dp(2), Pal.IND)
+            maxWidth = act.resources.displayMetrics.widthPixels - act.dp(48)
+            elevation = act.dp(30).toFloat()
+        }
+        toastView = tv
+        decor.addView(tv, android.widget.FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+            .apply { bottomMargin = act.dp(130) })
+        tv.alpha = 0f
+        tv.post {
+            tv.translationX = act.resources.displayMetrics.widthPixels.toFloat()
+            tv.scaleX = 1.5f; tv.scaleY = 0.8f; tv.alpha = 1f
+            tv.animate().translationX(0f).scaleX(1f).scaleY(1f).setDuration(240)
+                .setInterpolator(DecelerateInterpolator(1.6f))
+                .withEndAction {
+                    burst(tv, "zuza", spikes = false)
+                    tv.animate().scaleX(1.06f).scaleY(0.92f).setDuration(70).withEndAction {
+                        tv.animate().scaleX(1f).scaleY(1f).setDuration(220).setInterpolator(OvershootInterpolator(3f)).start()
+                    }.start()
+                    tv.postDelayed({
+                        if (tv.parent != null) tv.animate().scaleX(0f).scaleY(0f).alpha(0f).setDuration(220)
+                            .withEndAction { (tv.parent as? ViewGroup)?.removeView(tv); if (toastView === tv) toastView = null }.start()
+                    }, 2200)
+                }.start()
+        }
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -63,7 +112,10 @@ object Fx {
     }
 }
 
-class BurstView(c: Context, private val cx: Float, private val cy: Float, private val bw: Float, private val bh: Float) : View(c) {
+class BurstView(c: Context, private val cx: Float, private val cy: Float, private val bw: Float, private val bh: Float,
+                private val sfx: Bitmap? = null, private val spikes: Boolean = true) : View(c) {
+    private val dst = RectF()
+    private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private var t = 0f
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = c.dp(2).toFloat(); strokeJoin = Paint.Join.ROUND }
@@ -90,7 +142,7 @@ class BurstView(c: Context, private val cx: Float, private val cy: Float, privat
         val len = context.dp(30) * e
         fill.color = lavender; fill.alpha = (fade * 255).toInt()
         line.color = Pal.IND; line.alpha = (fade * 255).toInt()
-        for (k in 0 until n) {
+        if (spikes) for (k in 0 until n) {
             val ang = Math.toRadians(k * 360.0 / n + 8.0)
             val half = Math.toRadians(8.0)
             val ca = cos(ang).toFloat(); val sa = sin(ang).toFloat()
@@ -113,6 +165,24 @@ class BurstView(c: Context, private val cx: Float, private val cy: Float, privat
             canvas.drawCircle(px, py, r, fill); canvas.drawCircle(px, py, r, line)
             canvas.drawCircle(px + sx * r * 0.7f, py, r * 0.65f, fill)
             canvas.drawCircle(px, py + sy * r * 0.7f, r * 0.6f, fill)
+        }
+
+        // lettrage manga : il « claque » avec un petit dépassement, penché, puis s'efface
+        sfx?.let { b ->
+            val pop = (t / 0.2f).coerceIn(0f, 1f)
+            val x1 = pop - 1f
+            val sc = 1f + 2.7f * x1 * x1 * x1 + 1.7f * x1 * x1
+            val ww = context.dp(70).toFloat()
+            val hh = ww * b.height / b.width
+            val sw = resources.displayMetrics.widthPixels.toFloat()
+            val lx = (cx + bw * 0.28f).coerceIn(ww / 2f + context.dp(6), sw - ww / 2f - context.dp(6))
+            val ly = (cy - bh / 2f - hh * 0.35f).coerceAtLeast(hh / 2f + context.dp(6))
+            bmpPaint.alpha = (if (t < 0.65f) 255 else ((1f - t) / 0.35f * 255).toInt()).coerceIn(0, 255)
+            canvas.save()
+            canvas.translate(lx, ly); canvas.rotate(-9f); canvas.scale(sc, sc)
+            dst.set(-ww / 2f, -hh / 2f, ww / 2f, hh / 2f)
+            canvas.drawBitmap(b, null, dst, bmpPaint)
+            canvas.restore()
         }
     }
 }
