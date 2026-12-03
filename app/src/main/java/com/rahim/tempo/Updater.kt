@@ -4,7 +4,6 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
 import org.json.JSONObject
@@ -46,11 +45,8 @@ object Updater {
     }
 
     private fun ask(a: AppCompatActivity, code: Long, url: String) {
-        AlertDialog.Builder(a)
-            .setTitle("Mise à jour disponible")
-            .setMessage("Une nouvelle version de Tempo (build $code) est prête.")
-            .setPositiveButton("Installer") { _, _ -> download(a, url) }
-            .setNegativeButton("Plus tard", null).show()
+        a.styledDialog("Mise à jour disponible", "Une nouvelle version de Tempo (build $code) est prête.",
+            ok = "Installer", cancel = "Plus tard") { download(a, url) }.show()
     }
 
     private fun download(a: AppCompatActivity, url: String) {

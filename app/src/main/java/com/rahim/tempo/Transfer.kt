@@ -66,15 +66,18 @@ object Transfer {
         client = Nearby.getConnectionsClient(app)
     }
 
-    fun perms(): Array<String> = when {
-        Build.VERSION.SDK_INT >= 33 -> arrayOf(
-            Manifest.permission.BLUETOOTH_ADVERTISE, Manifest.permission.BLUETOOTH_CONNECT,
-            Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.NEARBY_WIFI_DEVICES)
-        Build.VERSION.SDK_INT >= 31 -> arrayOf(
-            Manifest.permission.BLUETOOTH_ADVERTISE, Manifest.permission.BLUETOOTH_CONNECT,
-            Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.ACCESS_FINE_LOCATION,
-            Manifest.permission.ACCESS_COARSE_LOCATION)
-        else -> arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+    /** Nearby exige la Position sur beaucoup de téléphones, même récents (Bluetooth/Wi-Fi Direct) : on la demande toujours. */
+    fun perms(): Array<String> {
+        val l = arrayListOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION)
+        if (Build.VERSION.SDK_INT >= 31) l.addAll(listOf(Manifest.permission.BLUETOOTH_ADVERTISE,
+            Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN))
+        if (Build.VERSION.SDK_INT >= 33) l.add(Manifest.permission.NEARBY_WIFI_DEVICES)
+        return l.toTypedArray()
+    }
+    /** Appelé quand Nearby signale une permission manquante (erreur 8034 et voisines). */
+    var onPermission: (() -> Unit)? = null
+    private fun fail(e: Exception) {
+        if (e.message?.contains("MISSING_PERMISSION") == true) onPermission?.invoke() else say("Erreur : ${e.message}")
     }
 
     private fun changed() = onChange?.invoke()
@@ -86,7 +89,7 @@ object Transfer {
         client.startAdvertising(Avatars.wire(), SERVICE, connectionCb, o)
             .addOnSuccessListener { mode = 1; changed() }
             .addOnFailureListener {
-                if (it.message?.contains("ALREADY_ADVERTISING") == true) { mode = 1 } else { mode = 0; say("Erreur : ${it.message}") }
+                if (it.message?.contains("ALREADY_ADVERTISING") == true) { mode = 1 } else { mode = 0; fail(it) }
                 changed()
             }
     }
@@ -97,7 +100,7 @@ object Transfer {
         client.startDiscovery(SERVICE, discoveryCb, o)
             .addOnSuccessListener { mode = 2; changed() }
             .addOnFailureListener {
-                if (it.message?.contains("ALREADY_DISCOVERING") == true) { mode = 2 } else { mode = 0; say("Erreur : ${it.message}") }
+                if (it.message?.contains("ALREADY_DISCOVERING") == true) { mode = 2 } else { mode = 0; fail(it) }
                 changed()
             }
     }

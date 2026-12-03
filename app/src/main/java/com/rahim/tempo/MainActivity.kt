@@ -24,7 +24,6 @@ import java.io.File
 import android.webkit.MimeTypeMap
 import android.widget.*
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.appcompat.widget.SwitchCompat
@@ -52,7 +51,8 @@ class MainActivity : AppCompatActivity() {
 
     private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
         val a = pending; pending = null
-        if (r.values.all { it }) a?.invoke() else toast("Permission refusée")
+        if (needed(r.keys.toList()).isEmpty()) a?.invoke()
+        else permDialog(r.keys.any { it.startsWith("android.permission.READ_") })
     }
     private val picker = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         uris.forEach { addUri(it) }
@@ -73,6 +73,8 @@ class MainActivity : AppCompatActivity() {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Pal.bg) }
         content = FrameLayout(this)
         root.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
+        buildMini()
+        root.addView(mini, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(12), dp(4), dp(12), dp(6)) })
         selBar = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(8))
             setBackgroundColor(Pal.card); visibility = View.GONE
@@ -95,7 +97,25 @@ class MainActivity : AppCompatActivity() {
                 else { isEnabled = false; onBackPressedDispatcher.onBackPressed(); isEnabled = true }
             }
         })
-        setContentView(root)
+        val frame = FrameLayout(this).apply { setBackgroundColor(Pal.bg) }
+        frame.addView(root, FrameLayout.LayoutParams(-1, -1))
+        // Écran de lancement animé (l'homme, le téléphone lancé qui devient le logo) : une fois par ouverture de l'appli
+        if (savedInstanceState == null) {
+            var gone = false
+            var splash: SplashView? = null
+            splash = SplashView(this) {
+                val sv = splash
+                if (!gone && sv != null) {
+                    gone = true
+                    sv.animate().alpha(0f).setDuration(260).withEndAction { frame.removeView(sv) }.start()
+                }
+            }
+            frame.addView(splash!!, FrameLayout.LayoutParams(-1, -1))
+        }
+        setContentView(frame)
+        MusicPlayer.onChange = { updateMini() }
+        updateMini()
+        miniTick.post(miniRun)
         show(lastTab)
         if (savedInstanceState == null) Updater.check(this, false)
     }
@@ -105,17 +125,20 @@ class MainActivity : AppCompatActivity() {
         Transfer.onChange = { refresh?.invoke(); updateSelBar() }
         Transfer.onMessage = { toast(it) }
         Transfer.onAuth = { id, info -> askAuth(id, info) }
+        Transfer.onPermission = { runOnUiThread { permDialog() } }
         Transfer.drainAuth()
         if (waitingAllFiles && Cats.hasAll()) { waitingAllFiles = false; if (lastTab == 1 && fkind == 4) show(1) }
     }
 
     override fun onPause() {
-        Transfer.onChange = null; Transfer.onMessage = null; Transfer.onAuth = null
+        Transfer.onChange = null; Transfer.onMessage = null; Transfer.onAuth = null; Transfer.onPermission = null
         super.onPause()
     }
 
     override fun onDestroy() {
-        if (isFinishing) Transfer.stopAll()
+        miniTick.removeCallbacksAndMessages(null)
+        MusicPlayer.onChange = null; musicAdapter = null
+        if (isFinishing) { Transfer.stopAll(); MusicPlayer.stop() }
         super.onDestroy()
     }
 
@@ -129,9 +152,27 @@ class MainActivity : AppCompatActivity() {
         d.show()
     }
 
+    private fun granted(p: String) = ContextCompat.checkSelfPermission(this, p) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    /** Permissions encore manquantes. La Position « précise » est facultative si l'« approximative » est accordée (Android 12+). */
+    private fun needed(perms: List<String>): List<String> {
+        val coarse = granted(Manifest.permission.ACCESS_COARSE_LOCATION)
+        return perms.filter { !granted(it) && !(it == Manifest.permission.ACCESS_FINE_LOCATION && coarse) }
+    }
+
     private fun withPerms(perms: Array<String>, action: () -> Unit) {
-        val missing = perms.filter { ContextCompat.checkSelfPermission(this, it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
+        val missing = needed(perms.toList())
         if (missing.isEmpty()) action() else { pending = action; permLauncher.launch(missing.toTypedArray()) }
+    }
+
+    /** Permission refusée (ou refusée définitivement) : on explique et on ouvre les réglages de l'appli. */
+    private fun permDialog(storage: Boolean = false) {
+        styledDialog("Autorisation nécessaire",
+            if (storage) "Tempo a besoin d'accéder à tes photos, vidéos et musique pour les afficher et les envoyer.\n\nActive l'autorisation dans les réglages de l'appli."
+            else "Pour trouver l'autre téléphone, Tempo a besoin des autorisations « Position » et « Appareils à proximité ». Aucune position n'est enregistrée ni envoyée.\n\nActive-les dans les réglages de l'appli, et vérifie que la localisation du téléphone est activée.",
+            ok = "Ouvrir les réglages", cancel = "Plus tard") {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        }.show()
     }
 
     private fun addUri(uri: Uri) {
@@ -151,29 +192,38 @@ class MainActivity : AppCompatActivity() {
         val prev = lastTab
         val changed = prev != i
         lastTab = i; refresh = null
-        while (content.childCount > 1) { content.getChildAt(0).animate().cancel(); content.removeViewAt(0) }
-        val old = content.getChildAt(0)
         val v = when (i) { 0 -> homeScreen(); 1 -> filesScreen(); 2 -> historyScreen(); else -> settingsScreen() }
-        content.addView(v)
+        transit(content, v, if (i > prev) 1 else -1, changed)
+        navBar.setSelected(i)
+        updateSelBar()
+    }
+
+    /** Remplace le contenu d'un conteneur avec l'animation choisie dans les réglages (utilisée par les deux barres). */
+    private fun transit(box: FrameLayout, v: View, dir: Int, animate: Boolean = true) {
+        while (box.childCount > 1) { box.getChildAt(0).animate().cancel(); box.removeViewAt(0) }
+        val old = box.getChildAt(0)
+        box.addView(v)
         val style = Store.transition
-        if (!changed || old == null || style == 3) {
-            if (old != null) content.removeView(old)
-        } else when (style) {
-            0 -> { // glissement dans le sens du déplacement (A → B vers la droite, B → A vers la gauche)
-                val dx = content.width * 0.28f * (if (i > prev) 1 else -1)
+        if (!animate || old == null || style == 3) {
+            if (old != null) box.removeView(old)
+            return
+        }
+        when (style) {
+            0 -> { // glissement dans le sens du déplacement
+                val dx = box.width * 0.28f * dir
                 v.alpha = 0f; v.translationX = dx
                 v.animate().alpha(1f).translationX(0f).setDuration(320).setInterpolator(DecelerateInterpolator(2f)).start()
                 old.animate().alpha(0f).translationX(-dx).setDuration(240).setInterpolator(AccelerateInterpolator())
-                    .withEndAction { content.removeView(old) }.start()
+                    .withEndAction { box.removeView(old) }.start()
             }
             1 -> { // l'ancien écran s'efface en grossissant, le nouveau arrive en se posant
                 v.alpha = 0f; v.scaleX = 0.92f; v.scaleY = 0.92f
                 v.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(300).setInterpolator(DecelerateInterpolator()).start()
                 old.animate().alpha(0f).scaleX(1.06f).scaleY(1.06f).setDuration(200)
-                    .withEndAction { content.removeView(old) }.start()
+                    .withEndAction { box.removeView(old) }.start()
             }
-            else -> { // cascade : chaque bloc de l'écran monte l'un après l'autre
-                content.removeView(old)
+            else -> { // cascade : chaque bloc monte l'un après l'autre
+                box.removeView(old)
                 val g = (if (v is ScrollView) v.getChildAt(0) else v) as? ViewGroup
                 if (g != null) for (k in 0 until g.childCount) {
                     val c = g.getChildAt(k)
@@ -183,8 +233,68 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        navBar.setSelected(i)
-        updateSelBar()
+    }
+
+    // ───────── Mini-lecteur de musique ─────────
+    private lateinit var mini: LinearLayout
+    private lateinit var miniTitle: TextView
+    private lateinit var miniSub: TextView
+    private lateinit var miniSeek: SeekBar
+    private lateinit var miniPlay: GlyphBtn
+    private var miniDrag = false
+    private val miniTick = android.os.Handler(android.os.Looper.getMainLooper())
+    private val miniRun = object : Runnable {
+        override fun run() {
+            if (mini.visibility == View.VISIBLE && !miniDrag && MusicPlayer.duration > 0) {
+                miniSeek.max = MusicPlayer.duration; miniSeek.progress = MusicPlayer.position
+                miniSub.text = "${fmtTime(MusicPlayer.position)} / ${fmtTime(MusicPlayer.duration)}"
+            }
+            miniTick.postDelayed(this, 500)
+        }
+    }
+
+    private fun buildMini() {
+        mini = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; visibility = View.GONE
+            setPadding(dp(16), dp(10), dp(8), dp(4))
+            background = round(Pal.card, dp(24).toFloat(), dp(1), if (Pal.dark) 0xFF2A3358.toInt() else 0xFFDDE2F3.toInt())
+        }
+        miniTitle = label("", 14f, Pal.ink, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+        miniSub = label("", 11f, Pal.mut)
+        val txt = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        txt.addView(miniTitle); txt.addView(miniSub)
+        miniPlay = GlyphBtn(this, 1, true).apply { setOnClickListener { MusicPlayer.toggle() } }
+        val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        row.addView(txt, LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(GlyphBtn(this, 0).apply { setOnClickListener { MusicPlayer.prev(this@MainActivity) } }, LinearLayout.LayoutParams(dp(38), dp(38)))
+        row.addView(miniPlay, LinearLayout.LayoutParams(dp(44), dp(44)).apply { setMargins(dp(4), 0, dp(4), 0) })
+        row.addView(GlyphBtn(this, 3).apply { setOnClickListener { MusicPlayer.next(this@MainActivity) } }, LinearLayout.LayoutParams(dp(38), dp(38)))
+        row.addView(GlyphBtn(this, 4, false, Pal.mut).apply { setOnClickListener { MusicPlayer.stop() } }, LinearLayout.LayoutParams(dp(34), dp(34)))
+        miniSeek = SeekBar(this).apply {
+            progressTintList = android.content.res.ColorStateList.valueOf(Pal.CY)
+            thumbTintList = android.content.res.ColorStateList.valueOf(Pal.IND)
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(if (Pal.dark) 0x33FFFFFF else 0x22000000)
+            setPadding(0, 0, dp(8), 0)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar, p: Int, user: Boolean) {}
+                override fun onStartTrackingTouch(sb: SeekBar) { miniDrag = true }
+                override fun onStopTrackingTouch(sb: SeekBar) { miniDrag = false; MusicPlayer.seekTo(sb.progress) }
+            })
+        }
+        mini.addView(row); mini.addView(miniSeek, LinearLayout.LayoutParams(-1, dp(22)))
+    }
+
+    private fun updateMini() {
+        val it = MusicPlayer.current
+        musicAdapter?.let { a -> a.playingUri = it?.uri; a.notifyDataSetChanged() }
+        if (it == null) { mini.visibility = View.GONE; return }
+        miniTitle.text = it.name.substringBeforeLast('.')
+        miniPlay.set(if (MusicPlayer.playing) 2 else 1)
+        if (mini.visibility != View.VISIBLE) {
+            mini.visibility = View.VISIBLE
+            mini.alpha = 0f; mini.translationY = dp(30).toFloat()
+            mini.animate().alpha(1f).translationY(0f).setDuration(320).setInterpolator(DecelerateInterpolator(2f)).start()
+        }
     }
 
     private fun updateSelBar() {
@@ -318,23 +428,31 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private var musicAdapter: FilesAdapter? = null
+
     private fun filesScreen(): View {
         val col = screen("Fichiers")
-        val tabs = LinearLayout(this)
         val names = listOf("Photos", "Vidéos", "Musique", "Apps", "Fichiers")
-        names.forEachIndexed { i, n ->
-            tabs.addView(label(n, 14f, if (i == fkind) android.graphics.Color.WHITE else Pal.mut, true).apply {
-                setPadding(dp(16), dp(8), dp(16), dp(8))
-                background = if (i == fkind) round(Pal.IND, dp(20).toFloat()) else null
-                setOnClickListener { if (fkind != i) { fkind = i; fcat = -1; show(1) } }
-            })
+        val body = FrameLayout(this)
+        var shown = fkind
+        val tabs = TopTabs(this, names) { i ->
+            val dir = if (i > shown) 1 else -1
+            shown = i; fkind = i; fcat = -1
+            transit(body, filesBody(i), dir)
+            updateSelBar()
         }
-        col.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(tabs); setPadding(0, dp(12), 0, dp(8)) })
+        tabs.jump(fkind)
+        col.addView(tabs, LinearLayout.LayoutParams(-1, dp(54)).apply { setMargins(dp(4), dp(12), dp(4), dp(8)) })
         col.setPadding(dp(8), dp(24), dp(8), 0)
-        val k = fkind
+        body.addView(filesBody(fkind))
+        col.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
+        return col
+    }
 
-        if (k == 4) { col.addView(filesHome(), LinearLayout.LayoutParams(-1, 0, 1f)); return col }
-
+    /** Contenu d'un onglet du haut (sans la barre), pour pouvoir l'animer seul. */
+    private fun filesBody(k: Int): View {
+        if (k == 4) return filesHome()
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val rv = RecyclerView(this)
         if (k == 3) {
             // Apps : grille de 4 colonnes avec les vraies icônes
@@ -366,7 +484,14 @@ class MainActivity : AppCompatActivity() {
         }
 
         val grid = k <= 1
-        val adapter = FilesAdapter(this, grid) { updateSelBar() }
+        // Vidéos et Musique : toucher lit le fichier, le rond à droite sélectionne pour l'envoi
+        val onOpen: ((List<Item>, Int) -> Unit)? = when (k) {
+            1 -> ({ l: List<Item>, i: Int -> startActivity(Intent(this, PlayerActivity::class.java).setData(l[i].uri).putExtra("name", l[i].name)) })
+            2 -> ({ l: List<Item>, i: Int -> MusicPlayer.play(this, l, i) })
+            else -> null
+        }
+        val adapter = FilesAdapter(this, grid, onOpen) { updateSelBar() }
+        if (k == 2) { musicAdapter = adapter; adapter.playingUri = MusicPlayer.current?.uri }
         rv.layoutManager = if (grid) GridLayoutManager(this, 3) else LinearLayoutManager(this)
         rv.adapter = adapter
         col.addView(rv, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -615,20 +740,31 @@ class MainActivity : AppCompatActivity() {
     private fun editProfile() {
         var pick = Store.avatar
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val cells = ArrayList<TextView>()
+        // 12 avatars en 2 rangées dans une zone qu'on fait glisser horizontalement
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val cells = ArrayList<FrameLayout>()
+        fun redraw() {
+            cells.forEachIndexed { i, f -> f.removeAllViews(); f.addView(avatarView(i, 44, pick == i), FrameLayout.LayoutParams(dp(44), dp(44))) }
+        }
         for (r in 0..1) {
-            val row = LinearLayout(this).apply { gravity = Gravity.CENTER }
+            val row = LinearLayout(this)
             for (c in 0..5) {
                 val i = r * 6 + c
                 val cell = FrameLayout(this)
-                fun draw() { cell.removeAllViews(); cell.addView(avatarView(i, 44, pick == i), FrameLayout.LayoutParams(dp(44), dp(44))) }
-                draw()
-                cell.setOnClickListener { pick = i; for (rr in 0 until body.childCount) { val rw = body.getChildAt(rr) as? LinearLayout ?: continue
-                    for (cc in 0 until rw.childCount) { val f = rw.getChildAt(cc) as? FrameLayout ?: continue; f.removeAllViews(); f.addView(avatarView(rr * 6 + cc, 44, pick == rr * 6 + cc), FrameLayout.LayoutParams(dp(44), dp(44))) } } }
+                cells.add(cell)
+                cell.setOnClickListener { pick = i; redraw() }
                 row.addView(cell, LinearLayout.LayoutParams(dp(48), dp(48)).apply { setMargins(dp(2), dp(3), dp(2), dp(3)) })
             }
-            body.addView(row)
+            grid.addView(row)
         }
+        redraw()
+        val scroller = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER
+            addView(grid)
+            // fait défiler jusqu'à l'avatar actuel
+            post { scrollTo(maxOf(0, dp(52) * (pick % 6) - dp(60)), 0) }
+        }
+        body.addView(scroller, LinearLayout.LayoutParams(-1, -2))
         val et = EditText(this).apply {
             setText(Store.deviceName); setSelection(text.length); hint = "Nom de l'appareil"
             setTextColor(Pal.ink); setHintTextColor(Pal.mut); textSize = 16f; maxLines = 1; inputType = InputType.TYPE_CLASS_TEXT
@@ -671,9 +807,18 @@ class MainActivity : AppCompatActivity() {
         }, null))
         val tnames = listOf("Glissement", "Zoom et fondu", "Cascade", "Aucune")
         col.addView(setRow("Animation des onglets", tnames[Store.transition], null) {
-            AlertDialog.Builder(this).setTitle("Animation des onglets")
-                .setSingleChoiceItems(tnames.toTypedArray(), Store.transition) { d, w -> Store.transition = w; d.dismiss(); show(3) }
-                .show()
+            var dlg: android.app.Dialog? = null
+            val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            tnames.forEachIndexed { i, n ->
+                val sel = i == Store.transition
+                list.addView(label(n, 16f, if (sel) Pal.IND else Pal.ink, sel).apply {
+                    setPadding(dp(16), dp(13), dp(16), dp(13))
+                    background = round(if (sel) 0x226366F1 else android.graphics.Color.TRANSPARENT, dp(16).toFloat(), if (sel) dp(2) else 0, Pal.IND)
+                    setOnClickListener { Store.transition = i; dlg?.dismiss(); show(3) }
+                }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+            }
+            dlg = styledDialog("Animation des onglets", body = list, ok = "Fermer", cancel = null) {}
+            dlg?.show()
         })
         col.addView(setRow("Effacer l'historique", "Les fichiers reçus restent dans Téléchargements/Tempo", null) {
             styledDialog("Effacer l'historique ?", "Les fichiers déjà reçus restent dans Téléchargements/Tempo.", ok = "Effacer") { Store.clear(); toast("Historique effacé") }.show()
