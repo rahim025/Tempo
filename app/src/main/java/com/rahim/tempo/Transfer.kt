@@ -80,7 +80,16 @@ object Transfer {
         if (e.message?.contains("MISSING_PERMISSION") == true) onPermission?.invoke() else say("Erreur : ${e.message}")
     }
 
-    private fun changed() = onChange?.invoke()
+    private var changePending = false
+    /** Rafraîchit l'écran au plus toutes les 150 ms (évite de reconstruire l'écran à chaque octet reçu). */
+    private fun changed() {
+        if (changePending) return
+        changePending = true
+        main.postDelayed({
+            changePending = false
+            try { onChange?.invoke() } catch (e: Throwable) { onMessage?.invoke("Erreur d'affichage : ${e.message}") }
+        }, 150)
+    }
     private fun say(s: String) = onMessage?.invoke(s)
 
     fun receive() {
@@ -148,17 +157,22 @@ object Transfer {
     private val sentUris = HashMap<Long, String>()
 
     private val discoveryCb = object : EndpointDiscoveryCallback() {
-        override fun onEndpointFound(id: String, info: DiscoveredEndpointInfo) { found[id] = Avatars.display(info.endpointName); changed() }
+        override fun onEndpointFound(id: String, info: DiscoveredEndpointInfo) {
+            try { found[id] = Avatars.display(info.endpointName); changed() } catch (e: Throwable) { say("Erreur : ${e.message}") }
+        }
         override fun onEndpointLost(id: String) { found.remove(id); changed() }
     }
 
     private val connectionCb = object : ConnectionLifecycleCallback() {
         override fun onConnectionInitiated(id: String, info: ConnectionInfo) {
-            pendingNames[id] = Avatars.display(info.endpointName)
-            if (onAuth != null) onAuth?.invoke(id, info) else pendingAuth.add(id to info)
+            try {
+                pendingNames[id] = Avatars.display(info.endpointName)
+                if (onAuth != null) onAuth?.invoke(id, info) else pendingAuth.add(id to info)
+            } catch (e: Throwable) { say("Erreur de connexion : ${e.message}") }
         }
 
         override fun onConnectionResult(id: String, result: ConnectionResolution) {
+            try {
             if (result.status.isSuccess) {
                 connected[id] = pendingNames[id] ?: id
                 found.remove(id)
@@ -168,6 +182,7 @@ object Transfer {
                 q.forEach { sendItem(it) }
             } else say("Connexion refusée ou échouée")
             changed()
+            } catch (e: Throwable) { say("Erreur après connexion : ${e.message}") }
         }
 
         override fun onDisconnected(id: String) {
@@ -178,7 +193,7 @@ object Transfer {
 
     private val payloadCb = object : PayloadCallback() {
         override fun onPayloadReceived(id: String, payload: Payload) {
-            when (payload.type) {
+            try { when (payload.type) {
                 Payload.Type.BYTES -> {
                     val p = String(payload.asBytes() ?: return, Charsets.UTF_8).split(":", limit = 3)
                     if (p.size < 3) return
@@ -188,10 +203,11 @@ object Transfer {
                 }
                 Payload.Type.FILE -> { incoming[payload.id] = payload; trySave(payload.id) }
                 else -> {}
-            }
+            } } catch (e: Throwable) { say("Erreur de réception : ${e.message}") }
         }
 
         override fun onPayloadTransferUpdate(id: String, u: PayloadTransferUpdate) {
+            try {
             val a = active[u.payloadId]
             when (u.status) {
                 PayloadTransferUpdate.Status.IN_PROGRESS -> a?.update(u.bytesTransferred)
@@ -208,6 +224,7 @@ object Transfer {
                 else -> {}
             }
             changed()
+            } catch (e: Throwable) { say("Erreur de transfert : ${e.message}") }
         }
     }
 

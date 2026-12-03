@@ -60,7 +60,34 @@ class MainActivity : AppCompatActivity() {
         show(1)
     }
 
+    /** Si l'appli plante, on garde l'erreur et on l'affiche à la prochaine ouverture (pour pouvoir la corriger). */
+    private fun installCrashLog() {
+        val f = File(filesDir, "crash.txt")
+        val old = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            try { f.writeText(android.util.Log.getStackTraceString(e).take(4000)) } catch (x: Throwable) {}
+            old?.uncaughtException(t, e)
+        }
+    }
+
+    private fun showLastCrash() {
+        val f = File(filesDir, "crash.txt")
+        if (!f.exists()) return
+        val txt = try { f.readText() } catch (e: Exception) { "" }
+        f.delete()
+        if (txt.isBlank()) return
+        val tv = label(txt.take(900), 11f, Pal.mut).apply { maxLines = 16; ellipsize = android.text.TextUtils.TruncateAt.END }
+        content.post {
+            styledDialog("Tempo s'est fermé", "Voici l'erreur. Appuie sur Copier et envoie-la moi.", tv, ok = "Copier", cancel = "Fermer") {
+                val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("erreur Tempo", txt))
+                toast("Copié")
+            }.show()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        installCrashLog()
         Store.init(this)
         AppCompatDelegate.setDefaultNightMode(if (Pal.dark) AppCompatDelegate.MODE_NIGHT_YES else AppCompatDelegate.MODE_NIGHT_NO)
         super.onCreate(savedInstanceState)
@@ -113,6 +140,7 @@ class MainActivity : AppCompatActivity() {
             frame.addView(splash!!, FrameLayout.LayoutParams(-1, -1))
         }
         setContentView(frame)
+        showLastCrash()
         MusicPlayer.onChange = { updateMini() }
         updateMini()
         miniTick.post(miniRun)
@@ -831,9 +859,6 @@ class MainActivity : AppCompatActivity() {
             }
             dlg = styledDialog("Animation des onglets", body = list, ok = "Fermer", cancel = null) {}
             dlg?.show()
-        })
-        col.addView(setRow("Obtenir une capacité", "Sauvegarde tes fichiers dans le cloud : 1 Go gratuit, 2 Go, 5 Go ou plus", label("›", 22f, Pal.mut)) {
-            startActivity(Intent(this, CloudActivity::class.java))
         })
         col.addView(setRow("Effacer l'historique", "Les fichiers reçus restent dans Téléchargements/Tempo", null) {
             styledDialog("Effacer l'historique ?", "Les fichiers déjà reçus restent dans Téléchargements/Tempo.", ok = "Effacer") { Store.clear(); toast("Historique effacé") }.show()
