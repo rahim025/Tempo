@@ -44,7 +44,44 @@ import java.util.Date
 import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
+    private var topTabs: TopTabs? = null
+    private var swX = 0f; private var swY = 0f; private var swT = 0L; private var swOk = false
+
+    private fun inside(v: View?, x: Float, y: Float): Boolean {
+        if (v == null || v.width == 0) return false
+        val l = IntArray(2); v.getLocationOnScreen(l)
+        return x >= l[0] && x <= l[0] + v.width && y >= l[1] && y <= l[1] + v.height
+    }
+
+    /** Glisser à gauche / à droite pour changer d'option : onglets du haut (Photos, Vidéos, Musique…), puis onglets du bas. */
+    private fun swipe(dir: Int) {
+        val t = topTabs
+        if (t != null && (lastTab == 1 || lastTab == 2)) {
+            val tgt = t.index + dir
+            if (tgt in 0 until t.count) { t.select(tgt); return }
+        }
+        val nt = lastTab + dir
+        if (nt in 0..3) show(nt)
+    }
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                swX = ev.rawX; swY = ev.rawY; swT = android.os.SystemClock.uptimeMillis()
+                // seulement un glissement qui commence dans la zone de contenu (pas sur les barres, curseurs, lecteur)
+                swOk = ::content.isInitialized && inside(content, ev.rawX, ev.rawY) && !inside(topTabs, ev.rawX, ev.rawY)
+            }
+            MotionEvent.ACTION_UP -> {
+                val dx = ev.rawX - swX; val dy = ev.rawY - swY
+                if (swOk && android.os.SystemClock.uptimeMillis() - swT < 700 && kotlin.math.abs(dx) > dp(80) && kotlin.math.abs(dx) > 2 * kotlin.math.abs(dy)) {
+                    swOk = false
+                    val r = super.dispatchTouchEvent(MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL })
+                    swipe(if (dx < 0) 1 else -1)
+                    return r
+                }
+            }
+            MotionEvent.ACTION_CANCEL -> swOk = false
+        }
         val r = super.dispatchTouchEvent(ev)
         Fx.watchTap(this, ev)
         return r
@@ -328,7 +365,7 @@ class MainActivity : AppCompatActivity() {
     private fun show(i: Int) {
         val prev = lastTab
         val changed = prev != i
-        lastTab = i; refresh = null
+        lastTab = i; refresh = null; topTabs = null
         val v = when (i) { 0 -> homeScreen(); 1 -> filesScreen(); 2 -> historyScreen(); else -> settingsScreen() }
         transit(content, v, if (i > prev) 1 else -1, changed)
         navBar.setSelected(i)
@@ -637,7 +674,7 @@ class MainActivity : AppCompatActivity() {
             transit(body, filesBody(i), dir)
             updateSelBar()
         }
-        tabs.jump(fkind)
+        tabs.jump(fkind); topTabs = tabs
         col.addView(tabs, LinearLayout.LayoutParams(-1, dp(54)).apply { setMargins(dp(4), dp(12), dp(4), dp(8)) })
         col.setPadding(dp(8), dp(24), dp(8), 0)
         body.addView(filesBody(fkind))
@@ -894,7 +931,7 @@ class MainActivity : AppCompatActivity() {
             shown = i; histSent = i == 1
             transit(body, historyBody(histSent), dir)
         }
-        tabs.jump(shown)
+        tabs.jump(shown); topTabs = tabs
         col.addView(tabs, LinearLayout.LayoutParams(-1, dp(54)).apply { setMargins(dp(4), dp(12), dp(4), dp(8)) })
         body.addView(historyBody(histSent))
         col.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))

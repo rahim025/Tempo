@@ -71,6 +71,18 @@ class TopTabs(c: Context, private val labels: List<String>, private val iconIds:
     /** Positionne la pastille sans animation. */
     fun jump(i: Int) { sel = i; selPos = i.toFloat(); invalidate() }
 
+    val count: Int get() = n
+    val index: Int get() = sel
+
+    /** Changement d'onglet par glissement de doigt : même effet qu'un appui (vibration, explosion, pastille qui glisse). */
+    fun select(i: Int) {
+        if (i !in 0 until n || i == sel) return
+        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        val e = edges()
+        Fx.burstAt(this, (e[i] + e[i + 1]) / 2f, height / 2f, (e[i + 1] - e[i]) * 0.55f, height * 0.5f, "pon", true, 0.6f)
+        setSelected(i); onSelect(i)
+    }
+
     fun setSelected(i: Int) {
         if (i == sel) return
         sel = i
