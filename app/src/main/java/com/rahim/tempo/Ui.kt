@@ -139,7 +139,16 @@ fun Context.storageCard(): View {
         background = round(Pal.card, dp(20).toFloat(), dp(1), if (Pal.dark) 0xFF232B4D.toInt() else 0xFFDDE2F3.toInt())
     }
     card.addView(label("Stockage du téléphone", 16f, bold = true))
-    card.addView(label("${fmt(Storage.used)} utilisés · ${fmt(Storage.free)} libres", 13f, Pal.mut).apply { setPadding(0, dp(2), 0, dp(12)) })
+    // deux gros chiffres bien visibles : ce qui est utilisé ET ce qui reste
+    val stats = LinearLayout(this).apply { setPadding(0, dp(10), 0, dp(14)) }
+    fun stat(title: String, value: String, color: Int) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(label(title, 12f, Pal.mut))
+        addView(label(value, 22f, color, true))
+    }
+    stats.addView(stat("Utilisé", fmt(Storage.used), Pal.IND), LinearLayout.LayoutParams(0, -2, 1f))
+    stats.addView(stat("Libre (il reste)", fmt(Storage.free), Pal.CY), LinearLayout.LayoutParams(0, -2, 1f))
+    card.addView(stats, LinearLayout.LayoutParams(-1, -2))
     val bar = LinearLayout(this).apply { background = round(if (Pal.dark) 0xFF232B4D.toInt() else 0xFFE3E7F6.toInt(), dp(5).toFloat()) }
     val fill = View(this).apply { background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Pal.IND, Pal.CY)).apply { cornerRadius = dp(5).toFloat() } }
     val rest = View(this)
