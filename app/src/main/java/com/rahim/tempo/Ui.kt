@@ -55,6 +55,7 @@ fun Context.pill(s: String, filled: Boolean, onClick: () -> Unit) = TextView(thi
         background = round(Color.TRANSPARENT, dp(28).toFloat(), dp(2), Pal.IND)
     }
     setOnClickListener { onClick() }
+    Fx.squash(this)
 }
 
 fun fmt(b: Long): String = when {
