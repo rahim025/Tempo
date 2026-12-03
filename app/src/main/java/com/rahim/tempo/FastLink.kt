@@ -46,6 +46,11 @@ object FastLink {
     private var counter = 0L
     private fun nextId() = -1_000_000L - (++counter)
 
+    @Suppress("DEPRECATION")
+    fun has5(ctx: Context): Boolean = try {
+        (ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager).is5GHzBandSupported
+    } catch (e: Throwable) { false }
+
     fun cancel() {
         cancelled = true
         try { server?.close() } catch (e: Throwable) { }
@@ -59,18 +64,18 @@ object FastLink {
     // ───────────────────────── ENVOYEUR ─────────────────────────
 
     /** Lance l'envoi en Wi-Fi Direct. [done] reçoit les fichiers NON livrés (vide = tout est passé). */
-    fun send(ctx: Context, items: List<Item>, peer: String,
+    fun send(ctx: Context, items: List<Item>, peer: String, use5: Boolean,
              offer: (String, String) -> Unit, notify: (String) -> Unit, done: (List<Item>) -> Unit) {
         val app = ctx.applicationContext
         Thread {
             cancelled = false
             val rest = ArrayList(items)
             try {
-                val (ssid, pass) = createGroup(app)
+                val (ssid, pass) = createGroup(app, use5)
                 val ss = ServerSocket()
                 ss.reuseAddress = true
                 ss.bind(InetSocketAddress(PORT))
-                ss.soTimeout = 45_000
+                ss.soTimeout = 60_000
                 server = ss
                 offer(ssid, pass)
                 notify("Liaison rapide prête : accepte la demande Wi-Fi sur l'autre téléphone")
@@ -127,7 +132,7 @@ object FastLink {
     }
 
     @SuppressLint("MissingPermission")
-    private fun createGroup(ctx: Context): Pair<String, String> {
+    private fun createGroup(ctx: Context, use5: Boolean): Pair<String, String> {
         val m = ctx.getSystemService(Context.WIFI_P2P_SERVICE) as? WifiP2pManager ?: throw IOException("Wi-Fi Direct indisponible")
         val c = m.initialize(ctx, Looper.getMainLooper(), null) ?: throw IOException("Wi-Fi Direct indisponible")
         wm = m; ch = c
@@ -136,7 +141,8 @@ object FastLink {
         fun rnd(n: Int) = (1..n).map { chars.random() }.joinToString("")
         val name = "DIRECT-Tp-" + rnd(6)
         val pass = rnd(12)
-        for (band in intArrayOf(WifiP2pConfig.GROUP_OWNER_BAND_5GHZ, WifiP2pConfig.GROUP_OWNER_BAND_AUTO)) {
+        val bands = if (use5) intArrayOf(WifiP2pConfig.GROUP_OWNER_BAND_5GHZ, WifiP2pConfig.GROUP_OWNER_BAND_AUTO) else intArrayOf(WifiP2pConfig.GROUP_OWNER_BAND_AUTO)
+        for (band in bands) {
             val cfg = WifiP2pConfig.Builder().setNetworkName(name).setPassphrase(pass)
                 .enablePersistentMode(false).setGroupOperatingBand(band).build()
             if (await { l -> m.createGroup(c, cfg, l) }) return name to pass

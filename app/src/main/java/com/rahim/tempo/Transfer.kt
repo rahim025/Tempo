@@ -114,14 +114,15 @@ object Transfer {
         } else items.forEach { sendItem(it) }
     }
 
+    /** Réponse du receveur à « PING » : (5 GHz ?, Wi-Fi allumé ?, économiseur de batterie ?) */
+    private var capWait: ((Boolean, Boolean, Boolean) -> Unit)? = null
+
     private fun fastSend(items: List<Item>) {
         fastBusy = true
         val peerId = connected.keys.first()
         val peerName = connected[peerId] ?: peerId
         say("Préparation de la liaison rapide…")
-        FastLink.send(app, items, peerName,
-            offer = { ssid, pass -> main.post { sendControl(peerId, "TPL|OFFER|$ssid|$pass|${FastLink.PORT}") } },
-            notify = { say(it) }) { rest ->
+        val finish: (List<Item>) -> Unit = { rest ->
             main.post {
                 fastBusy = false
                 if (rest.isNotEmpty()) {
@@ -134,11 +135,29 @@ object Transfer {
                 changed()
             }
         }
+        capWait = { r5, wifi, save ->
+            when {
+                !wifi -> { say("Active le Wi-Fi sur l'autre téléphone pour la liaison rapide"); finish(items) }
+                save -> { say("Désactive l'économiseur de batterie de l'autre téléphone (il bloque le Wi-Fi Direct)"); finish(items) }
+                else -> FastLink.send(app, items, peerName, r5 && FastLink.has5(app),
+                    offer = { ssid, pass -> main.post { sendControl(peerId, "TPL|OFFER|$ssid|$pass|${FastLink.PORT}") } },
+                    notify = { say(it) }, done = finish)
+            }
+        }
+        sendControl(peerId, "TPL|PING")
+        // ancienne version de Tempo (ou pas de réponse) : on n'attend pas, envoi Nearby tout de suite
+        main.postDelayed({ if (capWait != null) { capWait = null; finish(items) } }, 3000)
     }
 
     private fun control(id: String, txt: String) {
         val p = txt.split("|", limit = 5)
         when (p.getOrNull(1)) {
+            "PING" -> {
+                val wm = app.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager
+                val pm = app.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+                sendControl(id, "TPL|PONG|${if (FastLink.has5(app)) 1 else 0}|${if (wm.isWifiEnabled) 1 else 0}|${if (pm.isPowerSaveMode) 1 else 0}")
+            }
+            "PONG" -> if (p.size >= 5) capWait?.let { capWait = null; it(p[2] == "1", p[3] == "1", p[4] == "1") }
             "OFFER" -> if (p.size >= 5) FastLink.receive(app, p[2], p[3], p[4].toIntOrNull() ?: FastLink.PORT, connected[id] ?: id,
                 notify = { say(it) }, fail = { main.post { sendControl(id, "TPL|FAIL") } })
             "FAIL" -> FastLink.cancel()
@@ -192,7 +211,7 @@ object Transfer {
     fun stopAll() {
         client.stopAllEndpoints(); client.stopAdvertising(); client.stopDiscovery()
         connected.clear(); found.clear(); queue.clear(); incoming.clear(); finished.clear(); mode = 0
-        outgoing.clear(); tried.clear(); connecting.clear(); releaseLocks(); FastLink.cancel(); fastBusy = false; fastFail = false; fastQueue.clear()
+        outgoing.clear(); tried.clear(); connecting.clear(); releaseLocks(); FastLink.cancel(); capWait = null; fastBusy = false; fastFail = false; fastQueue.clear()
         changed()
     }
 
