@@ -231,7 +231,7 @@ fun android.app.Activity.styledDialog(title: String, msg: String? = null, body: 
 }
 
 /**
- * Écran de lancement « sakuga » (2,8 s) : le « t » tombe en traînée, s'écrase au sol (pointes, nuages et ドン!), rebondit en ressort,
+ * Écran de lancement « sakuga » (3,2 s) : le « t » flotte en haut, tombe en accélérant, s'écrase au sol (arrêt sur image, pointes, nuages et ドン!), rebondit en ressort,
  * le point cyan tombe dessus avec des ondes, puis « empo » se trace. Un tap passe l'animation.
  */
 class SplashView(c: Context, private val onDone: () -> Unit) : View(c) {
@@ -261,7 +261,7 @@ class SplashView(c: Context, private val onDone: () -> Unit) : View(c) {
     private val sfxPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val dst = RectF()
     private val anim = ValueAnimator.ofFloat(0f, 1f).apply {
-        duration = 2800; interpolator = LinearInterpolator()
+        duration = 3200; interpolator = LinearInterpolator()
         addUpdateListener { fw = it.animatedValue as Float; invalidate() }
         addListener(object : android.animation.AnimatorListenerAdapter() {
             override fun onAnimationEnd(a: android.animation.Animator) { onDone() }
@@ -326,13 +326,16 @@ class SplashView(c: Context, private val onDone: () -> Unit) : View(c) {
         canvas.scale(sc, sc)
 
         // 1) le « t » tombe en traînée (étiré), s'écrase en touchant le sol, puis rebondit en ressort
-        val d = ph(0f, 0.16f)
-        val v = ph(0.16f, 0.36f)
+        // rythme : suspense en haut (le « t » flotte), chute qui accélère, arrêt sur image à l'impact, puis ressort
+        val d = ph(0.07f, 0.20f)
+        val v = ph(0.24f, 0.42f)
         val yoff: Float; val sx: Float; val sy: Float
-        if (fw < 0.16f) { yoff = -90f * (1f - d * d); sy = 1f + 0.6f * (1f - d); sx = 1f - 0.2f * (1f - d) }
+        if (fw < 0.07f) { yoff = -90f - 8f * Math.sin(Math.PI * ph(0f, 0.07f).toDouble()).toFloat(); sy = 1f; sx = 1f }
+        else if (fw < 0.20f) { yoff = -90f * (1f - d * d * d); sy = 1f + 0.8f * (1f - d); sx = 1f - 0.25f * (1f - d) }
+        else if (fw < 0.24f) { yoff = 0f; sy = 0.62f; sx = 1.32f }
         else {
             val sq = (Math.exp(-4.0 * v) * Math.cos(v * 14.0)).toFloat()
-            yoff = 0f; sy = 1f - 0.35f * sq; sx = 1f + 0.3f * sq
+            yoff = 0f; sy = 1f - 0.38f * sq; sx = 1f + 0.32f * sq
         }
         val tCol = (ink and 0xFFFFFF) or ((ph(0f, 0.03f) * 255).toInt() shl 24)
         canvas.save()
@@ -342,12 +345,12 @@ class SplashView(c: Context, private val onDone: () -> Unit) : View(c) {
         canvas.restore()
 
         // 2) l'impact : pointes + nuages, et le ドン! claque en haut
-        burst(canvas, 54.8f, 70f, 56f, 20f, ph(0.16f, 0.38f))
-        if (fw >= 0.17f) {
+        burst(canvas, 54.8f, 70f, 56f, 20f, ph(0.20f, 0.42f))
+        if (fw >= 0.21f) {
             val b = sfx ?: Fx.sfxBitmap(context, "don").also { sfx = it }
             if (b != null) {
-                val sz = back(ph(0.17f, 0.25f))
-                val al = if (fw < 0.6f) 255 else ((1f - ph(0.6f, 0.72f)) * 255).toInt()
+                val sz = back(ph(0.21f, 0.29f))
+                val al = if (fw < 0.62f) 255 else ((1f - ph(0.62f, 0.74f)) * 255).toInt()
                 val ww = 64f; val hh = ww * b.height / b.width
                 sfxPaint.alpha = al.coerceIn(0, 255)
                 canvas.save()
@@ -360,18 +363,18 @@ class SplashView(c: Context, private val onDone: () -> Unit) : View(c) {
 
         // 3) le point cyan tombe sur le « t » (écrasement au contact) et des ondes partent
         for (i in 0..2) {
-            val k = ph(0.46f + i * 0.05f, 0.82f)
+            val k = ph(0.48f + i * 0.05f, 0.84f)
             if (k > 0f && k < 1f) {
                 p.style = Paint.Style.STROKE; p.strokeWidth = 1.4f; p.color = Pal.CY
                 p.alpha = ((1f - k) * 150).toInt()
                 canvas.drawCircle(72.4f, 30.8f, 6f + 64f * easeOut(k), p)
             }
         }
-        if (fw >= 0.30f) {
-            val dd = ph(0.30f, 0.46f)
-            val grow = ph(0.30f, 0.33f)
+        if (fw >= 0.34f) {
+            val dd = ph(0.34f, 0.48f)
+            val grow = ph(0.34f, 0.37f)
             val y = 30.8f - 50f * (1f - dd * dd)
-            val sq = if (dd < 1f) -0.25f * (1f - dd) else Math.sin(Math.PI * ph(0.46f, 0.56f).toDouble()).toFloat() * 0.9f
+            val sq = if (dd < 1f) -0.25f * (1f - dd) else Math.sin(Math.PI * ph(0.48f, 0.58f).toDouble()).toFloat() * 0.9f
             val rx = 5.6f * grow * (1f + 0.25f * sq)
             val ry = 5.6f * grow * (1f - 0.3f * sq)
             val base = y + 5.6f * grow
@@ -380,10 +383,10 @@ class SplashView(c: Context, private val onDone: () -> Unit) : View(c) {
         }
 
         // 4) les lettres e, m, p, o se tracent à la suite
-        trace(canvas, eM, easeOut(ph(0.40f, 0.52f)), 11f, ink)
-        trace(canvas, mM, easeOut(ph(0.44f, 0.58f)), 11f, ink)
-        trace(canvas, pM, easeOut(ph(0.48f, 0.62f)), 11f, ink)
-        trace(canvas, oM, easeOut(ph(0.52f, 0.66f)), 11f, ink)
+        trace(canvas, eM, easeOut(ph(0.46f, 0.56f)), 11f, ink)
+        trace(canvas, mM, easeOut(ph(0.50f, 0.60f)), 11f, ink)
+        trace(canvas, pM, easeOut(ph(0.54f, 0.64f)), 11f, ink)
+        trace(canvas, oM, easeOut(ph(0.58f, 0.68f)), 11f, ink)
         canvas.restore()
     }
 
