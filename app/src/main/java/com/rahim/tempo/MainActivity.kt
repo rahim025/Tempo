@@ -832,6 +832,9 @@ class MainActivity : AppCompatActivity() {
             dlg = styledDialog("Animation des onglets", body = list, ok = "Fermer", cancel = null) {}
             dlg?.show()
         })
+        col.addView(setRow("Obtenir une capacité", "Sauvegarde tes fichiers dans le cloud : 1 Go gratuit, 2 Go, 5 Go ou plus", label("›", 22f, Pal.mut)) {
+            startActivity(Intent(this, CloudActivity::class.java))
+        })
         col.addView(setRow("Effacer l'historique", "Les fichiers reçus restent dans Téléchargements/Tempo", null) {
             styledDialog("Effacer l'historique ?", "Les fichiers déjà reçus restent dans Téléchargements/Tempo.", ok = "Effacer") { Store.clear(); toast("Historique effacé") }.show()
         })
