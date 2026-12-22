@@ -231,7 +231,7 @@ fun android.app.Activity.styledDialog(title: String, msg: String? = null, body: 
 }
 
 /**
- * Écran de lancement « sakuga » (3,2 s) : le « t » flotte en haut, tombe en accélérant, s'écrase au sol (arrêt sur image, pointes, nuages et ドン!), rebondit en ressort,
+ * Écran de lancement « sakuga » (3,2 s) : le « t » flotte en haut, tombe en accélérant, s'écrase au sol, rebondit en ressort,
  * le point cyan tombe dessus avec des ondes, puis « empo » se trace. Un tap passe l'animation.
  */
 class SplashView(c: Context, private val onDone: () -> Unit) : View(c) {
@@ -254,12 +254,6 @@ class SplashView(c: Context, private val onDone: () -> Unit) : View(c) {
     private val pM = PathMeasure(pP, false)
     private val oM = PathMeasure(oP, false)
     private val seg = Path()
-    private val spike = Path()
-    private val q = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND }
-    private val lav = 0xFFEDE9FE.toInt()
-    private var sfx: Bitmap? = null
-    private val sfxPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val dst = RectF()
     private val anim = ValueAnimator.ofFloat(0f, 1f).apply {
         duration = 3200; interpolator = LinearInterpolator()
         addUpdateListener { fw = it.animatedValue as Float; invalidate() }
@@ -271,7 +265,6 @@ class SplashView(c: Context, private val onDone: () -> Unit) : View(c) {
 
     private fun ph(a: Float, b: Float): Float = ((fw - a) / (b - a)).coerceIn(0f, 1f)
     private fun easeOut(x: Float): Float { val k = 1f - x; return 1f - k * k * k }
-    private fun back(x: Float): Float { val k = x - 1f; return 1f + 2.7f * k * k * k + 1.7f * k * k }
 
     private fun trace(canvas: Canvas, m: PathMeasure, f: Float, w: Float, color: Int) {
         if (f <= 0f) return
@@ -281,39 +274,6 @@ class SplashView(c: Context, private val onDone: () -> Unit) : View(c) {
         p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND; p.strokeJoin = Paint.Join.ROUND
         p.strokeWidth = w; p.color = color
         canvas.drawPath(seg, p)
-    }
-
-    /** Explosion « sakuga » (en unités du logo) : 12 pointes autour d'une zone bw × bh et 4 nuages aux coins. */
-    private fun burst(canvas: Canvas, cx: Float, cy: Float, bw: Float, bh: Float, k: Float, floor: Float = 100000f, scale: Float = 1f) {
-        if (k <= 0f || k >= 1f) return
-        canvas.save(); canvas.clipRect(-1000f, -1000f, 1000f, floor)   // le sol : rien ne passe en dessous
-        val e = 1f - (1f - k) * (1f - k) * (1f - k)
-        val fade = 1f - k
-        val len = 26f * e * scale
-        for (i in 0 until 12) {
-            val ang = Math.toRadians(i * 30.0 + 8.0); val half = Math.toRadians(8.0)
-            val ca = Math.cos(ang).toFloat(); val sa = Math.sin(ang).toFloat()
-            val rx = bw / 2f; val ry = bh / 2f
-            spike.reset()
-            spike.moveTo(cx + Math.cos(ang - half).toFloat() * rx, cy + Math.sin(ang - half).toFloat() * ry)
-            spike.lineTo(cx + ca * (rx + len), cy + sa * (ry + len))
-            spike.lineTo(cx + Math.cos(ang + half).toFloat() * rx, cy + Math.sin(ang + half).toFloat() * ry)
-            spike.close()
-            p.style = Paint.Style.FILL; p.color = lav; p.alpha = (fade * 255).toInt()
-            canvas.drawPath(spike, p)
-            q.strokeWidth = 1.4f; q.color = Pal.IND; q.alpha = (fade * 255).toInt()
-            canvas.drawPath(spike, q)
-        }
-        val drift = 16f * e * scale
-        val r = (4f + 7f * e) * scale
-        for ((sx, sy) in listOf(-1 to -1, 1 to -1, 1 to 1, -1 to 1)) {
-            val px = cx + sx * (bw / 2f * 0.85f + drift); val py = cy + sy * (bh / 2f * 0.8f + drift * 0.8f)
-            p.style = Paint.Style.FILL; p.color = Color.WHITE; p.alpha = (fade * 235).toInt()
-            canvas.drawCircle(px, py, r, p); canvas.drawCircle(px + sx * r * 0.7f, py, r * 0.65f, p); canvas.drawCircle(px, py + sy * r * 0.7f, r * 0.6f, p)
-            q.strokeWidth = 1.2f; q.color = Pal.CY; q.alpha = (fade * 255).toInt()
-            canvas.drawCircle(px, py, r, q)
-        }
-        canvas.restore()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -346,25 +306,7 @@ class SplashView(c: Context, private val onDone: () -> Unit) : View(c) {
         trace(canvas, barM, 1f, 11.2f, tCol)
         canvas.restore()
 
-        // 2) l'impact : une grande explosion dessinée PAR-DESSUS le « t » (ses pointes partent de plus loin que lui,
-        // donc il ne la cache pas), et le ドン! claque à côté. Rien d'autre à ce moment-là.
-        burst(canvas, 54.8f, 62f, 70f, 58f, ph(0.22f, 0.52f), 100000f, 1.2f)
-        if (fw >= 0.23f) {
-            val b = sfx ?: Fx.sfxBitmap(context, "don").also { sfx = it }
-            if (b != null) {
-                val sz = back(ph(0.23f, 0.32f))
-                val al = if (fw < 0.48f) 255 else ((1f - ph(0.48f, 0.60f)) * 255).toInt()
-                val ww = 70f; val hh = ww * b.height / b.width
-                sfxPaint.alpha = al.coerceIn(0, 255)
-                canvas.save()
-                canvas.translate(128f, 36f); canvas.rotate(-9f); canvas.scale(sz, sz)
-                dst.set(-ww / 2f, -hh / 2f, ww / 2f, hh / 2f)
-                canvas.drawBitmap(b, null, dst, sfxPaint)
-                canvas.restore()
-            }
-        }
-
-        // 3) le point cyan tombe sur le « t » (écrasement au contact) et des ondes partent
+        // 2) le point cyan tombe sur le « t » (écrasement au contact) et des ondes partent
         for (i in 0..2) {
             val k = ph(0.54f + i * 0.05f, 0.88f)
             if (k > 0f && k < 1f) {
@@ -385,7 +327,7 @@ class SplashView(c: Context, private val onDone: () -> Unit) : View(c) {
             canvas.drawOval(72.4f - rx, base - 2f * ry, 72.4f + rx, base, p)
         }
 
-        // 4) les lettres e, m, p, o se tracent à la suite
+        // 3) les lettres e, m, p, o se tracent à la suite
         trace(canvas, eM, easeOut(ph(0.56f, 0.66f)), 11f, ink)
         trace(canvas, mM, easeOut(ph(0.60f, 0.70f)), 11f, ink)
         trace(canvas, pM, easeOut(ph(0.64f, 0.74f)), 11f, ink)
@@ -431,149 +373,4 @@ class WordmarkView(c: Context) : View(c) {
         p.strokeWidth = 11.2f; canvas.drawPath(bar, p)
         // « empo » dans la couleur du texte
         p.shader = null; p.color = Pal.ink; p.strokeWidth = 11f
-        canvas.drawPath(eP, p); canvas.drawPath(mP, p); canvas.drawPath(pP, p); canvas.drawPath(oP, p)
-        // le point cyan du logo
-        p.style = Paint.Style.FILL; p.color = Pal.CY
-        canvas.drawCircle(72.4f, 30.8f, 5.6f, p)
-        canvas.restore()
-    }
-}
-
-
-/** Petite police « trait arrondi » (même style que le logo) pour les titres d'écran. Coordonnées en unités du logo. */
-object TitleFont {
-    class Gl(val w: Float, val ops: String)
-    const val GAP = 15f   // distance entre deux lettres (axe à axe, en plus de la largeur de la lettre)
-    const val TOP = 13f   // haut de la zone (accent de é)
-    const val H = 91f     // hauteur de la zone (jusqu'au bas des jambages g, q)
-    val glyphs: Map<Char, Gl> = mapOf(
-        'o' to Gl(36f, "M 0 61.6 E 18 61.6 18 18 180 180 E 18 61.6 18 18 0 180"),
-        'a' to Gl(36f, "M 36 43.6 L 36 79.6 M 0 61.6 E 18 61.6 18 18 180 180 E 18 61.6 18 18 0 180"),
-        'q' to Gl(36f, "M 36 43.6 L 36 98 M 0 61.6 E 18 61.6 18 18 180 180 E 18 61.6 18 18 0 180"),
-        'g' to Gl(36f, "M 0 61.6 E 18 61.6 18 18 180 180 E 18 61.6 18 18 0 180 M 36 43.6 L 36 80 E 18 80 18 18 0 140"),
-        'e' to Gl(36f, "M 0 61.6 L 36 61.6 E 18 61.6 18 18 0 -315"),
-        'é' to Gl(36f, "M 0 61.6 L 36 61.6 E 18 61.6 18 18 0 -315 M 13 28 L 23 19"),
-        'c' to Gl(30.7f, "M 30.73 48.87 E 18 61.6 18 18 -45 -270"),
-        'i' to Gl(0f, "M 0 43.6 L 0 79.6 M 0 28 L 0 28.01"),
-        'l' to Gl(0f, "M 0 26 L 0 79.6"),
-        'h' to Gl(22f, "M 0 26 L 0 79.6 M 0 61.6 E 11 61.6 11 18 180 180 L 22 79.6"),
-        'r' to Gl(14.8f, "M 0 43.6 L 0 79.6 M 0 61.6 E 11 61.6 11 18 180 110"),
-        's' to Gl(18f, "M 16.79 48.1 E 9 52.6 9 9 -30 -240 E 9 70.6 9 9 -90 240"),
-        't' to Gl(36.8f, "M 17.6 30.8 L 17.6 64.4 Q 17.6 78.8 32 78.8 M 0 43.6 L 36.8 43.6"),
-        'u' to Gl(22f, "M 0 43.6 L 0 61.6 E 11 61.6 11 18 180 -180 L 22 43.6 M 22 61.6 L 22 79.6"),
-        'F' to Gl(30f, "M 0 26 L 0 79.6 M 0 26 L 30 26 M 0 52 L 24 52"),
-        'H' to Gl(32f, "M 0 26 L 0 79.6 M 32 26 L 32 79.6 M 0 52 L 32 52"),
-        'R' to Gl(32f, "M 0 79.6 L 0 26 L 18 26 E 18 40.5 14.5 14.5 -90 180 L 0 55 M 16 55 L 32 79.6"),
-        ' ' to Gl(14f, "")
-    )
-    private val cache = HashMap<Char, Path>()
-    fun path(ch: Char): Path = cache.getOrPut(ch) { build(glyphs[ch]?.ops ?: "") }
-    fun adv(ch: Char): Float = (glyphs[ch]?.w ?: 20f) + GAP
-
-    /** M x y · L x y · Q cx cy x y · E cx cy rx ry départ(°) balayage(°) — les arcs sont découpés en morceaux de 180° max. */
-    private fun build(ops: String): Path {
-        val p = Path()
-        val t = ops.split(" ").filter { it.isNotEmpty() }
-        var i = 0
-        while (i < t.size) {
-            when (t[i]) {
-                "M" -> { p.moveTo(t[i + 1].toFloat(), t[i + 2].toFloat()); i += 3 }
-                "L" -> { p.lineTo(t[i + 1].toFloat(), t[i + 2].toFloat()); i += 3 }
-                "Q" -> { p.quadTo(t[i + 1].toFloat(), t[i + 2].toFloat(), t[i + 3].toFloat(), t[i + 4].toFloat()); i += 5 }
-                "E" -> {
-                    val cx = t[i + 1].toFloat(); val cy = t[i + 2].toFloat()
-                    val rx = t[i + 3].toFloat(); val ry = t[i + 4].toFloat()
-                    var a = t[i + 5].toFloat(); var rem = t[i + 6].toFloat()
-                    val r = RectF(cx - rx, cy - ry, cx + rx, cy + ry)
-                    while (Math.abs(rem) > 0.01f) {
-                        val st = if (rem > 0f) minOf(rem, 180f) else maxOf(rem, -180f)
-                        p.arcTo(r, a, st); a += st; rem -= st
-                    }
-                    i += 7
-                }
-                else -> i++
-            }
-        }
-        return p
-    }
-}
-
-/** Titre d'écran discret : même alphabet arrondi que le logo mais en trait fin, petit et légèrement estompé, pour laisser le nom « Tempo » au premier plan. */
-class TitleView(c: Context, private val text: String) : View(c) {
-    private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; strokeWidth = 7f
-    }
-    private val total: Float = run {
-        var s = 0f
-        for (ch in text) s += TitleFont.adv(ch)
-        s - TitleFont.GAP + 7f
-    }
-
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val h = context.dp(36)
-        setMeasuredDimension((total * h / TitleFont.H).toInt() + 1, h)
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        val sc = height / TitleFont.H
-        canvas.save()
-        canvas.scale(sc, sc)
-        canvas.translate(3.5f, -TitleFont.TOP)
-        var x = 0f
-        for (ch in text) {
-            canvas.save()
-            canvas.translate(x, 0f)
-            p.color = Pal.ink; p.alpha = 205
-            canvas.drawPath(TitleFont.path(ch), p)
-            canvas.restore()
-            x += TitleFont.adv(ch)
-        }
-        canvas.restore()
-    }
-}
-
-
-/** Pictogrammes dessinés (contour blanc arrondi) : même écriture graphique que la barre de navigation. */
-class GlyphView(c: Context, private val kind: String) : View(c) {
-    private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE; style = Paint.Style.STROKE; strokeWidth = 5f
-        strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        val s = minOf(width, height) / 100f
-        canvas.save(); canvas.scale(s, s)
-        when (kind) {
-            "lock" -> {
-                canvas.drawRoundRect(RectF(30f, 46f, 70f, 76f), 6f, 6f, p)
-                canvas.drawArc(RectF(36f, 24f, 64f, 52f), 180f, 180f, false, p)
-                canvas.drawLine(36f, 38f, 36f, 46f, p); canvas.drawLine(64f, 38f, 64f, 46f, p)
-                canvas.drawLine(50f, 58f, 50f, 64f, p)
-            }
-            "folder" -> {
-                canvas.drawRoundRect(RectF(24f, 40f, 76f, 72f), 6f, 6f, p)
-                val tab = Path().apply { moveTo(24f, 40f); lineTo(24f, 30f); lineTo(42f, 30f); lineTo(48f, 40f) }
-                canvas.drawPath(tab, p)
-            }
-            "up", "down" -> {
-                val up = kind == "up"
-                canvas.drawLine(50f, 30f, 50f, 62f, p)
-                val head = Path().apply {
-                    if (up) { moveTo(38f, 42f); lineTo(50f, 30f); lineTo(62f, 42f) }
-                    else { moveTo(38f, 50f); lineTo(50f, 62f); lineTo(62f, 50f) }
-                }
-                canvas.drawPath(head, p)
-                val tray = Path().apply { moveTo(32f, 60f); lineTo(32f, 72f); lineTo(68f, 72f); lineTo(68f, 60f) }
-                canvas.drawPath(tray, p)
-            }
-            else -> {
-                val sheet = Path().apply {
-                    moveTo(34f, 24f); lineTo(56f, 24f); lineTo(68f, 36f); lineTo(68f, 76f); lineTo(34f, 76f); close()
-                    moveTo(56f, 24f); lineTo(56f, 36f); lineTo(68f, 36f)
-                }
-                canvas.drawPath(sheet, p)
-            }
-        }
-        canvas.restore()
-    }
-}
+        canvas.drawPath(eP, p); canvas.draw
