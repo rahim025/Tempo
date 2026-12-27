@@ -20,8 +20,11 @@ import java.io.*
 import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.net.Socket
+import java.net.SocketTimeoutException
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.zip.CRC32
 
@@ -86,8 +89,7 @@ object FastLink {
                 val out = DataOutputStream(BufferedOutputStream(s.getOutputStream(), BUF))
                 val inp = DataInputStream(s.getInputStream())
                 out.writeInt(MAGIC); out.writeInt(items.size); out.flush()
-                for (it in items) { sendOne(app, out, inp, it, peer); rest.remove(it) }
-                try { s.close() } catch (e: Throwable) { }
+                sendAll(app, s, out, inp, items, rest, peer)
             } catch (e: Throwable) {
                 if (!cancelled) notify("Liaison rapide : ${e.message ?: e.javaClass.simpleName}")
             } finally {
@@ -97,23 +99,57 @@ object FastLink {
         }.start()
     }
 
-    private fun sendOne(ctx: Context, out: DataOutputStream, inp: DataInputStream, item: Item, peer: String) {
-        val a = Active(item.name, item.size, true, peer)
-        Transfer.register(nextId(), a)
+    /** Envoie les fichiers à la suite ; les accusés de réception sont lus en parallèle (aucune pause entre deux fichiers). */
+    private fun sendAll(ctx: Context, s: Socket, out: DataOutputStream, inp: DataInputStream,
+                        items: List<Item>, rest: MutableList<Item>, peer: String) {
+        val sent = LinkedBlockingQueue<Pair<Item, Active>>()
+        val allSent = java.util.concurrent.atomic.AtomicBoolean(false)
+        val acks = Thread {
+            var got = 0; var idle = 0
+            try {
+                while (got < items.size) {
+                    val r = try { inp.read() } catch (e: SocketTimeoutException) {
+                        if (allSent.get() && ++idle >= 2) break
+                        continue
+                    }
+                    if (r != 1) break
+                    val (item, a) = sent.take()
+                    val now = System.currentTimeMillis()
+                    a.done = a.total; a.end = now; a.ok = true
+                    rest.remove(item)
+                    Store.add(Entry(item.name, item.size, true, now, item.uri.toString(), peer))
+                    Transfer.refresh()
+                    got++; idle = 0
+                }
+            } catch (e: Throwable) { }
+            // refus ou liaison morte : on débloque l'écriture
+            if (got < items.size) try { s.close() } catch (e: Throwable) { }
+        }
+        acks.start()
+        var current: Active? = null
         try {
-            val src: InputStream = if (item.pkg != null) FileInputStream(File(item.uri.path!!))
-                else ctx.contentResolver.openInputStream(item.uri) ?: throw IOException("Lecture impossible")
-            src.use { i ->
-                out.writeUTF(item.name); out.writeLong(item.size)
-                val crc = pump(i, out, item.size) { a.update(it); Transfer.refresh() }
-                out.writeLong(crc); out.flush()
+            for (item in items) {
+                val a = Active(item.name, item.size, true, peer)
+                current = a
+                Transfer.register(nextId(), a)
+                val src: InputStream = if (item.pkg != null) FileInputStream(File(item.uri.path!!))
+                    else ctx.contentResolver.openInputStream(item.uri) ?: throw IOException("Lecture impossible")
+                src.use { i ->
+                    out.writeUTF(item.name); out.writeLong(item.size)
+                    sent.put(item to a)
+                    val crc = pump(i, out, item.size) { a.update(it); Transfer.refresh() }
+                    out.writeLong(crc); out.flush()
+                }
             }
-            if (inp.readByte().toInt() != 1) throw IOException("Fichier mal reçu")
-            val now = System.currentTimeMillis()
-            a.done = a.total; a.end = now; a.ok = true
-            Store.add(Entry(item.name, item.size, true, now, item.uri.toString(), peer))
+            allSent.set(true)
+            acks.join()
+            if (rest.isNotEmpty()) throw IOException("Fichier mal reçu")
+        } finally {
+            if (acks.isAlive) { acks.join(2000); try { s.close() } catch (e: Throwable) { }; acks.join() }
+            sent.forEach { it.second.failed = true }
+            current?.let { if (!it.ok) it.failed = true }
             Transfer.refresh()
-        } catch (e: Throwable) { a.failed = true; Transfer.refresh(); throw e }
+        }
     }
 
     /** Lit et écrit en parallèle (4 tampons) : le disque et le Wi-Fi ne s'attendent plus. Renvoie le CRC32. */
